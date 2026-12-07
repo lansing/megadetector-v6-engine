@@ -25,8 +25,15 @@ docker run --rm --gpus all \
   mdv6-trt engine --onnx /artifacts/rtdetr-c_h_c_int8.onnx --precision int8
 ```
 
+Or, on the host, one command from a clean checkout:
+
+```bash
+uv run mdv6 build --model rtdetr-c --precision int8
+```
+
 The TensorRT tag is part of the reproducibility contract: engines record the TRT
 version in their sidecar, and latencies are never compared across tags.
 
-Status: skeletons. The entrypoints are correct; the stages they call land in stages 2–4
-of the production plan.
+Both entrypoints are wired to the implemented stages. Engine builds run through
+`mdv6 build`/`mdv6 engine` with the pinned `26.01-py3` image (SM 120 needs it; the
+sidecar records the tag and digest). See `docs/engine.md`.

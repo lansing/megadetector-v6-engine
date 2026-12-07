@@ -22,7 +22,7 @@ This is the default path and the answer for anyone who only wants an engine.
 ## Layer 2 — recompute the scales from the committed calibration set
 
 ```bash
-mdv6 fetch-calib                                   # 100 images, per-file, SHA256-verified
+mdv6 fetch-calib                                   # 200 images, per-file, SHA256-verified
 mdv6 quantize --model rtdetr-c --scheme h_c --scales recompute
 ```
 
@@ -49,11 +49,13 @@ artifact.
 ```bash
 git clone … && cd megadetector-v6-engine
 uv sync --extra torch
-mdv6 build --model rtdetr-c --precision int8   # stage 4
+mdv6 build --model rtdetr-c --precision int8
 ```
 
-Needs network (checkpoint) and a GPU (engine). Until stage 4 lands, the equivalent is
-`fetch → export → quantize` as above.
+Needs network (checkpoint) and a GPU, plus Docker with the NVIDIA container toolkit
+(the pinned TensorRT image is the runner). It rebuilds the FP32 contract gate, the int8
+structural gate, the engine, its sidecar and a five-block latency profile. Measured on a
+clean artifacts directory: 30 s with a warm checkpoint cache, 51 s including profiling.
 
 ## What is pinned, and why
 
@@ -62,33 +64,42 @@ Needs network (checkpoint) and a GPU (engine). Until stage 4 lands, the equivale
 | checkpoint | SHA256 in `registry.py` | verified on every cache hit and download |
 | FP32 graph | node-name/op/IO contract in `src/mdv6/contracts/*.json` | `mdv6 export` asserts it (and currently reproduces the reference bytes) |
 | quantized graph | 984/61/118 (`-c`), 2154/165/301 (`-e`) | `quant/check.py`, exit 3 on mismatch |
-| scales | JSON with base SHA, 100 image hashes | recompute must be identical |
+| scales | JSON with base SHA, 200 image hashes | recompute must be identical |
 | calibration images | per-file SHA256 manifest | `fetch-calib` fails loudly on any mismatch |
-| engine | sidecar with ONNX SHA, TRT version, GPU | stage 4 |
+| engine | sidecar with ONNX SHA, engine SHA/size, TRT version/digest, GPU/SM/driver, flags, profile | `mdv6 inspect --engine`; hash/size must match |
 
 torch is pinned to 2.15.0 because ONNX node naming is exporter behaviour; the contract gate
 compares names, so a torch upgrade should fail the gate rather than silently re-key the
-scales.
+scales. TensorRT is pinned by container tag and the sidecar records the image digest; an
+engine is valid only with its sidecar, on the GPU family it was built for.
 
 ## Calibration data reality
 
-The manifest commits **80 animal + 20 empty** WCS images, not the plan's 70/10/5/15. Human
-images are excluded from the WCS data files (privacy), and vehicle images are absent from
-the public unzipped mirror. The deviation is stated in the manifest and in
-[quantization.md](quantization.md). Images are never committed; users fetch individual
-blobs from Azure → GCP → AWS. The AWS mirror is reachable at `data.source.coop` (the
-`*.s3.amazonaws.com` hostname fails certificate validation, so it is not used).
+The manifest commits **100 animal + 40 empty** WCS images (200 frames), not the plan's
+70/10/5/15. Human images are excluded from the WCS data files (privacy), and vehicle
+images are absent from the public unzipped mirror. The deviation is stated in the manifest
+and in [quantization.md](quantization.md). The set was doubled from 100 when the first
+engine accuracy run failed: with 100 frames `max_abs` was outlier-dominated and the engine
+scored 0.7869 AP50; with 200 it scored 0.8203 and passed. Images are never committed; users
+fetch individual blobs from Azure → GCP → AWS. The AWS mirror is reachable at
+`data.source.coop` (the `*.s3.amazonaws.com` hostname fails certificate validation, so it
+is not used).
 
 ## Accuracy evidence
 
 On 10 real CCT images, torch vs ONNX FP32 agrees to `allclose(atol=1e-4, rtol=1e-5)` with
-identical detections (IoU 1.0000). On the 65-image CCT subset, the shipped int8 graphs score
-0.8220 (`-c`) and 0.8482 (`-e`) animal AP50 with 54/57 and 56/57 unique animal hits at 0.25;
-the same scorer gives 0.7974 on the prototype's FP32 graph. The production plan's gate
-(within 0.01 of 0.8149, ≥51/57) is met numerically, but it is defined on a TensorRT engine:
-the engine re-score is a stage-4 acceptance item.
+identical detections (IoU 1.0000). On the 65-image CCT subset the shipped **TensorRT
+engines** score 0.8203 (`-c`) and 0.8428 (`-e`) animal AP50 with 55/57 unique animal hits
+at 0.25; the prototype's `H_c` engine scores 0.8145/54 under the same harness, and the
+prototype's FP32 graph 0.7974. The plan's gate (within 0.01 of 0.8149, ≥51/57) passes.
 
-Parity is a diagnostic script, not a pipeline stage:
-`scripts/parity_check.py` (torch vs ONNX) and `scripts/eval_accuracy.py` (labelled data).
-Neither runs in CI; both are run by hand when the model, quantizer or calibration set
-changes.
+ONNX Runtime is not used as the accuracy gate: a session profile showed only 22
+`QLinearConv` nodes and 70 float `Conv` nodes (242 `DequantizeLinear` left in the graph),
+so most convolutions ran float after dequantization. ORT remains useful for catching a
+broken calibration set cheaply; the engine is the real int8 measurement.
+
+Parity and accuracy are diagnostic scripts, not pipeline stages:
+`scripts/parity_check.py` (torch vs ONNX), `scripts/eval_accuracy.py` (ONNX on labelled
+data), `scripts/eval_engine_accuracy.py` (engine + optional ONNX parity),
+`scripts/compare_latency.py` (paired five-block timing). None runs in CI; all are run by
+hand when the model, quantizer, calibration set or engine recipe changes.

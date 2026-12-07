@@ -14,6 +14,8 @@ mdv6 quantize   int8 ONNX + sidecar    artifacts/rtdetr-c_h_c_int8.onnx
                                        artifacts/rtdetr-c_h_c_int8.onnx.json
 mdv6 engine     engine + sidecar       artifacts/rtdetr-c_h_c_int8.trt
                                        artifacts/rtdetr-c_h_c_int8.trt.json
+                                       artifacts/rtdetr-c_h_c_int8.trt.layers.json
+                                       artifacts/rtdetr-c_h_c_int8.trt.build.log
 
 mdv6 fetch-calib  calibration images   cache/calib/<lila path>
 mdv6 build        all of the above, resumably
@@ -100,17 +102,20 @@ because Q/DQ is per tensor edge, shared by consumers — see
 
 ```bash
 mdv6 engine --onnx artifacts/rtdetr-c_h_c_int8.onnx --precision int8 \
-  [--workspace-mib 2048] [--docker] [-o OUT]
+  [--workspace-mib 2048] [--docker|--no-docker] [--profile] [-o OUT]
 ```
 
-`trtexec --int8 --fp16 --profilingVerbosity=detailed --exportLayerInfo`, run in the
-pinned `mdv6-trt` container when `--docker` is given. Workspace defaults: 2048 MiB on
-large cards, 512 MiB on 4 GB cards.
+`trtexec --int8 --fp16 --profilingVerbosity=detailed --exportLayerInfo`. The default
+runner prefers a host `trtexec` and falls back to Docker; `--docker` forces the pinned
+`26.01-py3` container, which is required for Blackwell SM 120. Workspace defaults: 2048
+MiB on large cards, 512 MiB on 4 GB cards (the `-c` int8 build succeeds at 512 MiB).
 
-Every engine gets a sidecar with ONNX SHA256, engine SHA256, TRT version, GPU name, SM,
-driver, flags, timestamp and workspace. Engines are **per-GPU artifacts** and the
-sidecar is how a consumer knows which GPU produced one. A missing sidecar makes the
-engine invalid.
+Every engine gets a sidecar with ONNX SHA256, engine SHA256/size, container image and
+digest, TRT version, GPU name, compute capability/SM, driver, flags, trtexec arguments,
+timestamp and workspace, plus a layer table and build log. Engines are **per-GPU
+artifacts** and the sidecar is how a consumer knows which GPU produced one. A missing or
+mismatched sidecar makes the engine invalid. `--profile` stores a five-block
+GPU-Compute-Time median in the sidecar.
 
 ## 5. `mdv6 build` — orchestrator (stage 4)
 
@@ -118,9 +123,11 @@ engine invalid.
 mdv6 build --model rtdetr-c --precision {int8,fp16} [--force] [--workspace-mib N] [-o OUT]
 ```
 
-fetch → export → quantize → engine. A stage is skipped when its output exists and its
-recorded input SHA256 is current; `--force` reruns everything. fp16 requires no
-calibration step at all.
+fetch → export → quantize → engine → profile. A stage is skipped when its output exists
+and is valid; `--force` reruns everything. fp16 requires no calibration step at all.
+Profiling is on by default (`--no-profile` skips it) and uses five blocks of 1000
+iterations with spin-wait, reporting the GPU Compute Time median and CoV. A clean
+`--precision int8` run takes about 30 s with a warm checkpoint cache; `fp16` about 25 s.
 
 ## 6. `mdv6 fetch-calib` — calibration images (stage 3)
 
@@ -128,28 +135,38 @@ calibration step at all.
 mdv6 fetch-calib [--force] [--cache-dir DIR]
 ```
 
-100 individual images by path from `calib/manifest.json` — never a folder listing and
+200 individual images by path from `calib/manifest.json` — never a folder listing and
 never an archive. Each entry is SHA256-verified, with mirror fallback Azure → GCP → AWS.
 Warm cache is a no-op; a hash mismatch fails loudly (exit 3), because that means the
 mirror changed under us.
 
 `scripts/make_calib_manifest.py` is the one-time authoring tool: it downloads the 2.7 MB
-class-level annotation JSON, takes a deterministic stratified sample of 100 paths
-(~70 animal / 10 human / 5 vehicle / 15 empty, preferring smaller files), fetches those
-images and writes path + SHA256 + provider + licence. Once committed the manifest is
-immutable.
+class-level annotation JSON, lists the blobs that actually exist on the mirror, takes a
+deterministic stratified sample (100 animal: 50 night / 60 small / 50 large; 40 empty:
+10 night / 30 day; one frame per sequence, max 6 per country, small files preferred),
+fetches those images, validates each with Pillow, and writes path + SHA256 + provider +
+licence. Human and vehicle frames remain unavailable (WCS privacy exclusion and missing
+mirror blobs), so the quota is reallocated and documented. Once committed the manifest is
+immutable; superseded sets are replaced, not silently mixed.
 
 ## 7. `mdv6 inspect` and `mdv6 verify` (stages 2 and 4)
 
-`inspect` audits one artifact without benchmarking: node/layer counts, int8 input/output
-share per region, Cast/Reformat counts for an engine, and a GPU-name warning when the
-sidecar's GPU does not match the current one.
+`inspect` audits one artifact without benchmarking: node/Q-DQ counts and quantizer
+placement for an ONNX graph; layer counts, int8-input/output share per region, and
+Cast/Reformat/Scale residue for an engine, with a GPU-name warning when the sidecar's GPU
+does not match the current one. Int8 **input** share is the reported metric: a fused
+int8 conv writing an fp16 residual is still an int8 kernel.
 
-`scripts/eval_accuracy.py` scores a merged graph on labelled images with the prototype's
-COCO-style AP50, for the accuracy gate. `verify` is a parity script, not a pipeline stage: torch vs ONNX (and ONNX vs engine when
-`--engine` is given) on N images, reporting max absolute error per output tensor and
-detection-set agreement. The pipeline never blocks on it; a human runs it when changing
-the model rewrite or the quantizer.
+`scripts/eval_accuracy.py` scores a merged ONNX graph on labelled images with the
+prototype's COCO-style AP50. `scripts/eval_engine_accuracy.py` runs the engine inside the
+TRT container and scores it with the same code; `--onnx` adds output parity. ORT is not a
+faithful int8 proxy (it fused only 22 of 57 convolutions), so engine AP is the real
+accuracy gate. `scripts/compare_latency.py` does the five-block paired timing.
+
+`verify` is a parity script, not a pipeline stage: torch vs ONNX on N images, reporting
+max absolute error per output tensor and detection-set agreement. `verify --engine`
+deliberately points at the GPU scripts instead of running Docker from the CLI. The
+pipeline never blocks on parity; a human runs it when changing the rewrite or quantizer.
 
 ## 8. Failure behaviour
 

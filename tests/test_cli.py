@@ -48,9 +48,6 @@ def test_no_command_is_a_usage_error() -> None:
     ("argv", "stage"),
     [
         (["export", "--model", "rtdetr-c", "--precision", "fp32", "--output", "det"], 3),
-        (["engine", "--onnx", "x.onnx", "--precision", "int8"], 4),
-        (["build", "--model", "rtdetr-c", "--precision", "int8"], 4),
-        (["inspect", "--onnx", "x.onnx"], 4),
     ],
 )
 def test_stubs_fail_with_one_line_message(

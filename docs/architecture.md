@@ -50,7 +50,7 @@ a traceback. No speculative abstraction beyond `ModelSpec` is built for them.
 | fetch | `fetch.py` | registry spec | `cache/checkpoints/<file>` | SHA256 + size |
 | export | `export/` | checkpoint | base ONNX, contract | node-name set, shapes, dtypes |
 | quantize | `quant/` | base ONNX + scheme + scales | int8 ONNX + sidecar | 984/61/118 (`-c`), 2154/165/301 (`-e`), no quantizer under an excluded path |
-| engine | `trt/` | int8 ONNX | engine + sidecar | engine loads; sidecar complete |
+| engine | `trt/` | int8/fp16 ONNX | engine + sidecar + layer table + log | engine loads; sidecar hashes match; 100 % int8-input convolutions |
 | verify | `scripts/parity_check.py` | torch/ONNX/engine | report | max abs error, detection-set agreement |
 
 `mdv6 build` is only an orchestrator: it runs the stages in order and skips a stage when
@@ -69,9 +69,10 @@ src/mdv6/
 ├── contracts/      committed structural fingerprints of the reference FP32 graphs
 ├── parity.py       torch-vs-ONNX numeric and detection-set parity (diagnostic)
 ├── quant/          scheme, selection, calibration, QDQ, scales, gates, pipeline
-├── trt/            trtexec build, profiling, sidecar metadata
+├── build.py        one-command orchestrator: fetch -> export -> quantize -> engine -> profile
+├── trt/            trtexec runner, build, profiling, sidecars, layer audits
 ├── models/rtdetr/  the RT-DETR rewrite: common layers, backbone, encoder, decoder
-├── calib/          manifest.json (100 provider paths + SHA256) — no images in git
+├── calib/          manifest.json (200 provider paths + SHA256) — no images in git
 └── scales/         committed scale artifacts, derived from that calibration set
 ```
 
@@ -94,19 +95,23 @@ in code (stage 3) — it is a fact of the algorithm, not an accident.
 per-tensor weights, `max_abs` rule. Generated only from the committed calibration set and
 byte-identical when recomputed; see [quantization.md](quantization.md).
 
-**Engine sidecar.** Written next to every engine: ONNX SHA256, engine SHA256, TensorRT
-version, GPU name, SM count, driver, build flags, build timestamp, workspace size, and
-whether ranges were bundled or custom. An engine without a sidecar is invalid, because
-an engine is a per-GPU artifact and portability is explicitly not claimed.
+**Engine sidecar.** Written next to every engine: ONNX SHA256, engine SHA256 and size,
+container image and digest, TensorRT version, GPU name/compute capability/SM, driver,
+build flags and trtexec arguments, workspace, build timestamp and wall time, and the
+latency block when profiling ran. A layer table (``--exportLayerInfo``) and the trtexec
+transcript sit beside it. An engine without a sidecar is invalid, because an engine is a
+per-GPU artifact and portability is explicitly not claimed. Inspect reports the fraction
+of convolutions **consuming** int8 codes; writing int8 is not the metric (a fused
+int8-conv/fp16-add writes FP16 while consuming int8).
 
 ## 6. Reproducibility layers
 
 | layer | command | needs | guarantee |
 |---|---|---|---|
 | 1 | `quantize --scales bundled` | nothing | byte-stable graph; the default |
-| 2 | `fetch-calib` + `--scales recompute` | 100 images, network once | **identical** to layer 1; enforced by test |
+| 2 | `fetch-calib` + `--scales recompute` | 200 images, network once | **identical** to layer 1; enforced by test |
 | 2b | `--calib-dir DIR` | user images | deviation is printed; engine sidecar is marked non-bundled |
-| 3 | `build` from a bare clone | network + GPU | full rebuild of every artifact |
+| 3 | `build` from a bare clone | network + GPU | full rebuild of every artifact, engine + sidecar + profile |
 
 Layers 1 and 2 must agree exactly. Drift there is a bug in the calibrator or an unpinned
 dependency, never an acceptable tolerance. `docs/reproducibility.md` (stage 3) maps each
@@ -122,11 +127,12 @@ traceback because they are bugs. The codes are part of the interface and are tes
 
 | layer | content | CI |
 |---|---|---|
-| unit | registry, fetch, paths, CLI parsing, scheme selection, scale round-trip | yes |
+| unit | registry, fetch, paths, CLI parsing, scheme selection, scale round-trip, engine naming, timing parser, sidecar hashes, layer audit | yes |
 | contract | node-name set / shapes vs committed reference (unit tests) | yes |
 | contract | real export vs the committed contract (needs torch + checkpoint) | local only |
 | parity | torch vs ONNX on a few images | yes (CPU) |
-| parity | ONNX vs engine | no — GPU script, run by hand |
+| parity / accuracy | ONNX vs engine, engine AP50 | no — GPU scripts, run by hand |
+| build | real engine + sidecar + 5-block profile | no — needs GPU + Docker |
 | accuracy | mAP on labelled data | not shipped |
 
 Parity is deliberately a script, not a pipeline stage: the pipeline never blocks on it,

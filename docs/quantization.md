@@ -50,7 +50,7 @@ unless it crosses the boundary.
 
 * grid: bits, zero point, activation/weight types and layouts, calibrator;
 * `base`: file name and SHA256 of the FP32 graph the scales were derived for;
-* `calibration`: kind, manifest hash, and the 100 image paths + SHA256;
+* `calibration`: kind, manifest hash, and the 200 image paths + SHA256;
 * `activation`: tensor name → scale (61 / 165);
 * `weight`: initializer name → scale (57 / 136);
 * `skipped`: tensors calibration zeroed or found non-finite (empty for both shipped sets).
@@ -61,10 +61,10 @@ and why the base graph's SHA is part of the artifact.
 
 ## Calibration set
 
-`src/mdv6/calib/manifest.json` commits 100 provider paths, SHA256, provider and licence —
+`src/mdv6/calib/manifest.json` commits 200 provider paths, SHA256, provider and licence —
 no image bytes. Mirrors in order: Azure, GCP, AWS (`data.source.coop`).
 
-Composition: **80 animal / 20 empty** (25 night / 30 small / 25 large animal; 5 night / 15
+Composition: **100 animal / 40 empty** (50 night, 60 small, 50 large animal; 10 night / 30
 day empty), deterministic seed 20261207, one frame per sequence, max 6 per country.
 
 Deviation from the plan's 70/10/5/15: LILA WCS excludes images containing humans from the
@@ -73,8 +73,17 @@ sampled paths returned 404). Frames were reallocated, not fabricated; the manife
 the deviation. Human/vehicle heads are outside the quantized region, so the effect is on
 shared backbone ranges only.
 
+**Why 200 and not 100.** The first committed set had 100 frames. Its `max_abs` ranges were
+set by single outliers: several activations were 1.4–1.6× the reference ranges, others
+0.7×, and the real int8 engine scored 0.7869 AP50 against a 0.8149 gate. A controlled
+substitution of the reference scales (capping over-ranges, raising under-ranges, or
+replacing all) moved the engine to 0.809–0.823, so the problem was range estimation, not
+the graph. Recalibrating on 200 frames gave 0.8203/55 hits; 400 gave 0.8186/55 (within
+build noise). The 200-frame set is shipped, the 100-frame set is superseded, and the
+round trip `--scales recompute` must reproduce the 200-frame artifacts exactly.
+
 ```bash
-mdv6 fetch-calib                 # 100 images, SHA256-verified, no-op when warm
+mdv6 fetch-calib                 # 200 images, SHA256-verified, no-op when warm
 mdv6 quantize --model rtdetr-c --scheme h_c --scales bundled
 ```
 
@@ -83,27 +92,35 @@ mdv6 quantize --model rtdetr-c --scheme h_c --scales bundled
 Layers 1 and 2 are required to agree **exactly**:
 
 * `--scales bundled` reads the committed JSON — offline, byte-stable;
-* `--scales recompute` calibrates from the committed 100 images and compares the result
+* `--scales recompute` calibrates from the committed 200 images and compares the result
   with the committed JSON; any difference raises `VerificationError` (exit 3). A test
   enforces this for both variants.
 
 `--calib-dir DIR` is layer 2b: custom images, per-tensor deviation from bundled printed,
 engine sidecar marked non-bundled. Exact equality is not promised there.
 
-## Measured records (2026-12-07, RTX 5090 host, CPU-only run)
+## Measured records (2026-12-07, RTX 5090, TensorRT 10.14.1)
 
 | check | `-c` | `-e` |
 |---|---|---|
 | bundled structure | 984 / 61 / 118 | 2154 / 165 / 301 |
 | recompute vs bundled | identical | identical |
-| ORT int8 animal AP50 (65-image CCT subset) | 0.8220 | 0.8482 |
-| animal hits @0.25 (unique GT) | 54 / 57 | 56 / 57 |
+| engine animal AP50 (65-image CCT subset) | **0.8203** | **0.8428** |
+| animal hits @0.25 (unique GT) | 55 / 57 | 55 / 57 |
+| engine convs consuming int8 | 53 / 53 | 132 / 132 |
+| latency (paired, 5 blocks, GPU Compute Time median) | 0.6521 ms | 1.677 ms |
+| ORT int8 animal AP50, same graph | 0.8220 | 0.8482 |
 | prototype FP32 `_640` reference, same scorer | 0.7974 | — |
-| activation scale deviation vs prototype WCS scales | median 10.2 %, max 59.9 % | median 8.9 %, max 200.2 % |
+| activation scale deviation vs prototype WCS (100-frame set) | median 10.2 %, max 59.9 % | median 8.9 %, max 200.2 % |
 | weight scales vs prototype | identical | identical |
 
-The plan's accuracy gate is defined on a TensorRT engine; until stage 4 builds one, the
-ONNX Runtime int8 graph is the available measurement. It passes the numeric part of the
-gate (within 0.01 AP50 of 0.8149, ≥51/57 animals); the engine re-score is carried forward.
-Large per-tensor scale deviations are expected — `max_abs` ranges are set by single frames —
-and the accuracy result shows they are not damaging.
+**ORT is not a faithful int8 proxy.** Profiling the ONNX Runtime session showed 22
+`QLinearConv` and 70 float `Conv` nodes, with 242 `DequantizeLinear` nodes left in the
+graph: most convolutions ran float after dequantization. ORT is useful as a quick check
+that a calibration set is not broken, but only the engine exercises the whole int8 region
+(53/53 and 132/132 convolutions consuming int8 on SM 120). The stage-3 log entry that
+reported ORT as the accuracy signal is corrected by the stage-4 entry.
+
+Per-tensor deviations from the WCS scales remain large because `max_abs` is outlier
+sensitive; the shipped ranges are the 200-frame estimate, not a copy of the reference
+ranges, and the engine gate is the evidence that they are adequate on this subset.

@@ -29,8 +29,8 @@ exit codes:
   5 registered but not implemented yet
 
 pipeline status:
-  implemented: fetch, export, verify, fetch-calib, quantize
-  next: engine, build, inspect
+  implemented: fetch, export, verify, fetch-calib, quantize, engine, build, inspect
+  ONNX vs engine parity and latency comparison are GPU scripts (see docs/engine.md)
 """
 
 
@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.set_defaults(handler=_cmd_fetch)
 
     fetch_calib = sub.add_parser(
-        "fetch-calib", help="download and verify the 100 committed calibration images"
+        "fetch-calib", help="download and verify the committed calibration images"
     )
     _add_cache_dir(fetch_calib)
     fetch_calib.add_argument("--force", action="store_true", help="re-download even if cached")
@@ -91,7 +91,11 @@ def build_parser() -> argparse.ArgumentParser:
     engine.add_argument("--onnx", type=Path, required=True, metavar="PATH")
     engine.add_argument("--precision", required=True, choices=["int8", "fp16"])
     engine.add_argument("--workspace-mib", type=int, default=2048)
-    engine.add_argument("--docker", action="store_true", help="run trtexec in the pinned container")
+    engine.add_argument("--device", type=int, default=None, help="CUDA device index")
+    engine.add_argument("--image", default=None, help="override the pinned TensorRT image")
+    _add_docker_flag(engine)
+    engine.add_argument("--profile", action="store_true", help="time the engine after building")
+    engine.add_argument("--blocks", type=int, default=5)
     engine.add_argument("-o", "--out", type=Path, default=None, help="output engine path")
     engine.set_defaults(handler=_cmd_engine)
 
@@ -100,6 +104,21 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--precision", required=True, choices=["int8", "fp16"])
     build.add_argument("--force", action="store_true", help="rebuild stages that appear current")
     build.add_argument("--workspace-mib", type=int, default=2048)
+    build.add_argument("--device", type=int, default=None, help="CUDA device index")
+    build.add_argument("--image", default=None, help="override the pinned TensorRT image")
+    _add_docker_flag(build)
+    profile_group = build.add_mutually_exclusive_group()
+    profile_group.add_argument(
+        "--profile",
+        dest="profile",
+        action="store_true",
+        default=True,
+        help="measure latency after building (default)",
+    )
+    profile_group.add_argument(
+        "--no-profile", dest="profile", action="store_false", help="skip latency measurement"
+    )
+    build.add_argument("--blocks", type=int, default=5)
     build.add_argument("-o", "--out", type=Path, default=None, help="output engine path")
     build.set_defaults(handler=_cmd_build)
 
@@ -125,6 +144,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _add_model(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", required=True, choices=MODEL_CHOICES, metavar="MODEL")
+
+
+def _add_docker_flag(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--docker",
+        dest="docker",
+        action="store_true",
+        default=None,
+        help="force trtexec to run in the pinned TensorRT container",
+    )
+    group.add_argument(
+        "--no-docker",
+        dest="docker",
+        action="store_false",
+        help="force the host trtexec binary",
+    )
 
 
 def _add_cache_dir(parser: argparse.ArgumentParser) -> None:
@@ -285,15 +321,124 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
 
 
 def _cmd_engine(args: argparse.Namespace) -> int:
-    raise stage_stub("engine", stage=4)
+    from mdv6.trt.build import build_engine
+    from mdv6.trt.profile import time_engines
+    from mdv6.trt.runtime import DEFAULT_IMAGE
+    from mdv6.trt.sidecar import set_profile
+
+    result = build_engine(
+        args.onnx,
+        precision=args.precision,
+        workspace_mib=args.workspace_mib,
+        output=args.out,
+        docker=args.docker,
+        image=args.image or DEFAULT_IMAGE,
+        device=args.device,
+        progress=lambda line: print(line),
+    )
+    print(f"engine: {result.engine}")
+    print(f"sha256: {result.sha256}  size: {result.size_bytes} bytes")
+    print(f"TensorRT: {result.trt_version}  GPU: {result.gpu_name} (SM {result.sm})")
+    print(f"sidecar: {result.sidecar}")
+    if args.profile:
+        timings = time_engines(
+            [result.engine],
+            blocks=args.blocks,
+            docker=args.docker,
+            image=args.image or DEFAULT_IMAGE,
+            device=args.device,
+            progress=lambda line: print(line),
+        )
+        timing = timings[result.engine]
+        set_profile(result.engine, timing.as_dict(args.blocks))
+        print(
+            f"latency: median {timing.median_ms:.6f} ms (min {timing.min_ms:.6f}, "
+            f"max {timing.max_ms:.6f}, CoV {timing.cov:.2%})"
+        )
+    return int(ExitCode.OK)
 
 
 def _cmd_build(args: argparse.Namespace) -> int:
-    raise stage_stub("build", stage=4)
+    from mdv6.build import build_model
+    from mdv6.trt.runtime import DEFAULT_IMAGE
+
+    result = build_model(
+        args.model,
+        precision=args.precision,
+        workspace_mib=args.workspace_mib,
+        force=args.force,
+        output=args.out,
+        docker=args.docker,
+        image=args.image or DEFAULT_IMAGE,
+        device=args.device,
+        profile=args.profile,
+        blocks=args.blocks,
+        progress=lambda line: print(line),
+    )
+    print(f"steps: {', '.join(result.steps_built)}")
+    print(f"engine: {result.engine.engine}")
+    print(f"sha256: {result.engine.sha256}  size: {result.engine.size_bytes} bytes")
+    print(
+        f"TensorRT: {result.engine.trt_version}  GPU: {result.engine.gpu_name} "
+        f"(SM {result.engine.sm})  workspace: {result.engine.workspace_mib} MiB"
+    )
+    print(f"sidecar: {result.engine.sidecar}")
+    if result.timing is not None:
+        print(
+            f"latency: median {result.timing.median_ms:.6f} ms "
+            f"(CoV {result.timing.cov:.2%}, {args.blocks} blocks)"
+        )
+    return int(ExitCode.OK)
 
 
 def _cmd_inspect(args: argparse.Namespace) -> int:
-    raise stage_stub("inspect", stage=4)
+    import onnx
+
+    from mdv6.trt.layers import audit_engine, audit_onnx
+    from mdv6.trt.sidecar import layers_path, verify_engine
+
+    if args.onnx is not None:
+        if not args.onnx.exists():
+            raise UsageError(f"file not found: {args.onnx}")
+        audit = audit_onnx(onnx.load(str(args.onnx)))
+        print(f"onnx: {args.onnx}")
+        print(audit.render())
+        return (
+            int(ExitCode.OK) if not audit.excluded_path_quantizers else int(ExitCode.VERIFICATION)
+        )
+
+    engine = args.engine
+    payload, warnings = verify_engine(engine)
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    host = payload.get("host", {})
+    build = payload.get("build", {})
+    print(f"engine: {engine}")
+    print(
+        f"built: {build.get('started_at')}  tool: {build.get('tool')}  "
+        f"image: {build.get('container_image')}"
+    )
+    print(
+        f"host: {host.get('gpu_name')} (SM {host.get('sm')}), driver {host.get('driver_version')}, "
+        f"TensorRT {host.get('trt_version')}"
+    )
+    print(
+        f"graph: {payload.get('onnx', {}).get('file')} "
+        f"sha256 {str(payload.get('onnx', {}).get('sha256'))[:16]}…  "
+        f"workspace {build.get('workspace_mib')} MiB"
+    )
+    recorded_layers = build.get("layers")
+    info = engine.parent / recorded_layers if recorded_layers else layers_path(engine)
+    if not info.exists():
+        raise UsageError(f"layer info missing: {info}; rebuild the engine with 'mdv6 engine'")
+    print(audit_engine(info).render())
+    profile = payload.get("profile")
+    if profile:
+        print(
+            f"latency: median {profile.get('median_ms')} ms over {profile.get('blocks')} blocks "
+            f"(CoV {float(profile.get('cov', 0)):.2%})"
+        )
+    return int(ExitCode.OK)
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
@@ -303,7 +448,12 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     from mdv6.parity import format_report, run_parity
 
     if args.engine is not None:
-        raise stage_stub("ONNX vs engine parity", stage=4)
+        raise UsageError(
+            "ONNX vs engine parity is a GPU script, not a pipeline stage; run "
+            "scripts/eval_engine_accuracy.py --engine ENGINE --onnx ONNX "
+            "--images-list LIST --labels-dir DIR, or scripts/compare_latency.py "
+            "for timing"
+        )
     if args.image_dir is None:
         raise UsageError(
             "--image-dir is required: pass a directory of real images "

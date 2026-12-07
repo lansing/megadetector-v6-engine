@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Derive and write the committed scales artifact for one model (one-time tool).
 
-Runs ``max_abs`` calibration from the committed 100-image set and writes
+Runs ``max_abs`` calibration from the committed calibration set and writes
 ``src/mdv6/scales/<model>_<scheme>_int8.json``. After this file is committed,
 ``mdv6 quantize --scales recompute`` must reproduce it bit for bit; that equality is the
 reproducibility claim, so this script is used once per model, not per build.

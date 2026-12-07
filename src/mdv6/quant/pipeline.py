@@ -41,6 +41,7 @@ from mdv6.quant.scales import (
 from mdv6.quant.scheme import QuantScheme
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+COMMITTED_KIND = "committed-set"
 
 
 @dataclass
@@ -199,7 +200,7 @@ def quantize(
                     f"calibration cache is cold: {len(missing)} of {len(images)} images missing "
                     f"(first: {missing[0]}). Run 'mdv6 fetch-calib' first."
                 )
-            kind = "committed-100"
+            kind = COMMITTED_KIND
         say(f"calibrating {len(images)} image(s) over {len(plan_pairs(base_model, scheme))} edges")
         artifact, summary = recompute_scales(
             base_model,
@@ -320,7 +321,7 @@ def build_bundled_scales(
         model_key,
         base_path,
         images,
-        kind="committed-100",
+        kind=COMMITTED_KIND,
         manifest_path=None,
         entries=entries,
     )

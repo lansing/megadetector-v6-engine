@@ -1,4 +1,4 @@
-"""Committed calibration manifest: 100 open-licensed LILA images, no image bytes.
+"""Committed calibration manifest: 200 open-licensed LILA images, no image bytes.
 
 The manifest is the reproducibility anchor for layer 2: each entry names the provider
 path, its SHA256, the provider and the licence. Users fetch individual blobs from the

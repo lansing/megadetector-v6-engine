@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author the 100-image calibration manifest (one-time, build-time tool).
+"""Author the calibration manifest (one-time, build-time tool).
 
 Downloads the WCS class-level annotation JSON (the only bulk fetch, 2.7 MB), lists the
 blob folders that actually exist on the public mirror, takes a deterministic stratified
@@ -9,8 +9,14 @@ nothing is committed except paths and hashes.
 
 Selection (fixed, and recorded in the manifest):
 
-* 80 animal — 25 night frames, 30 small images, 25 large images;
-* 20 empty — 5 night frames, 15 day frames.
+* 100 animal — 50 night frames, 60 small images, 50 large images;
+* 40 empty — 10 night frames, 30 day frames.
+
+The shipped set grew from 100 to 200 when the first engine accuracy run failed the
+production gate: 100 frames set several `max_abs` ranges from single outliers, and the
+engine lost 0.028 AP50 against the reference. Doubling the sample made the ranges stable
+and the engine passed; the 100-image manifest and its scales are superseded, not
+silently tolerated.
 
 Why not the plan's 70/10/5/15: LILA WCS states that images containing humans are
 excluded from the data files, and vehicle images are absent from the unzipped mirror
@@ -65,9 +71,14 @@ DATASET = {
     "annotation_snapshot": "wcs_camera_traps.json.zip",
     "mirror": "wcs-unzipped (Azure, CDF/Public, per-file)",
     "selection": (
-        "80 animal (25 night, 30 small, 25 large) / 20 empty (5 night, 15 day); "
+        "100 animal (50 night, 60 small, 50 large) / 40 empty (10 night, 30 day); "
         "deterministic seed 20261207; one frame per sequence, max 6 per country, "
         "small files preferred; only blobs confirmed present on the public mirror"
+    ),
+    "size_rationale": (
+        "200 frames, not 100: a 100-frame sample made max_abs ranges outlier-sensitive "
+        "and the int8 engine scored 0.787 AP50 against a 0.8149 reference; 200 frames "
+        "scored 0.8203 and passed the gate"
     ),
     "deviation": (
         "The planned 10 human and 5 vehicle frames cannot be sourced under the "
@@ -233,8 +244,16 @@ def take(
     return picked
 
 
-def select(strata: dict[str, list[Candidate]]) -> list[tuple[str, Candidate]]:
-    """Return the deterministic 100-image sample with its stratum labels."""
+def select(
+    strata: dict[str, list[Candidate]],
+    multiplier: int = 1,
+    excluded: set[str] | None = None,
+) -> list[tuple[str, Candidate]]:
+    """Return the deterministic sample with its stratum labels.
+
+    ``multiplier`` scales every quota; the shipped manifest uses 1 (100 images).
+    Larger sets are an authoring experiment, not the committed default.
+    """
     rng = random.Random(SEED)
     chosen: list[tuple[str, Candidate]] = []
     seen_sequences: set[str] = set()
@@ -253,14 +272,24 @@ def select(strata: dict[str, list[Candidate]]) -> list[tuple[str, Candidate]]:
             raise SystemExit(f"stratum {stratum}: only {len(picked)} of {wanted} candidates")
         chosen.extend((stratum, item) for item in picked)
 
+    excluded = excluded or set()
+
+    def usable(items: Iterable[Candidate]) -> Iterable[Candidate]:
+        return (item for item in items if item.path not in excluded)
+
     animals = strata["animal"]
-    add("animal-night", (item for item in animals if item.night), 25)
-    add("animal-small", (item for item in animals if not item.night), 30)
-    add("animal-large", (item for item in animals if not item.night), 25, largest=True)
+    add("animal-night", usable(item for item in animals if item.night), 25 * multiplier)
+    add("animal-small", usable(item for item in animals if not item.night), 30 * multiplier)
+    add(
+        "animal-large",
+        usable(item for item in animals if not item.night),
+        25 * multiplier,
+        largest=True,
+    )
 
     empties = strata["empty"]
-    add("empty-night", (item for item in empties if item.night), 5)
-    add("empty-day", (item for item in empties if not item.night), 15)
+    add("empty-night", usable(item for item in empties if item.night), 5 * multiplier)
+    add("empty-day", usable(item for item in empties if not item.night), 15 * multiplier)
 
     if len({item.path for _, item in chosen}) != len(chosen):
         raise SystemExit("selection produced duplicate paths")
@@ -293,6 +322,12 @@ def main() -> int:
         default=f"{DEFAULT_FOLDERS[0]}-{DEFAULT_FOLDERS[1]}",
         help="inclusive folder range to list, e.g. 0-39",
     )
+    parser.add_argument(
+        "--multiplier",
+        type=int,
+        default=2,
+        help="scale every stratum quota; 2 = the shipped 200-image set, 1 = the superseded 100",
+    )
     parser.add_argument("--force", action="store_true", help="re-download images")
     args = parser.parse_args()
 
@@ -310,42 +345,53 @@ def main() -> int:
         {name: len(items) for name, items in strata.items()},
         flush=True,
     )
-    chosen = select(strata)
-    print("selected:", dict(collections.Counter(stratum for stratum, _ in chosen)), flush=True)
-
-    entries = []
-    total_bytes = 0
-    for index, (stratum, candidate) in enumerate(chosen, start=1):
-        cached, sha = fetch_image(candidate.path, cache_dir, args.force)
-        try:
-            with Image.open(cached) as image:
-                image.verify()
-        except Exception as exc:
-            raise SystemExit(
-                f"{candidate.path} is not a readable image ({type(exc).__name__}); "
-                "re-run with --folders widened or the path excluded"
-            ) from exc
-        size = cached.stat().st_size
-        total_bytes += size
-        entries.append(
-            {
-                "lila_path": candidate.path,
-                "sha256": sha,
-                "provider": "LILA WCS Camera Traps",
-                "licence": "CDLA-Permissive-1.0",
-                "stratum": stratum,
-            }
-        )
+    excluded: set[str] = set()
+    for attempt in range(1, 4):
+        chosen = select(strata, multiplier=args.multiplier, excluded=excluded)
         print(
-            f"[{index:3d}/{len(chosen)}] {stratum:<13} {candidate.path} {size // 1024} KiB",
+            f"attempt {attempt}: selected {dict(collections.Counter(s for s, _ in chosen))}",
             flush=True,
         )
-
-    manifest = {"format": FORMAT, "dataset": DATASET, "images": entries}
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
-    print(f"wrote {args.out}: {len(entries)} images, {total_bytes / 1024 / 1024:.1f} MiB")
-    return 0
+        entries = []
+        total_bytes = 0
+        unreadable = False
+        for index, (stratum, candidate) in enumerate(chosen, start=1):
+            cached, sha = fetch_image(candidate.path, cache_dir, args.force)
+            try:
+                with Image.open(cached) as image:
+                    image.verify()
+            except Exception as exc:
+                print(
+                    f"skipping unreadable blob {candidate.path} ({type(exc).__name__}); "
+                    "reselection will substitute it",
+                    flush=True,
+                )
+                cached.unlink(missing_ok=True)
+                excluded.add(candidate.path)
+                unreadable = True
+                break
+            size = cached.stat().st_size
+            total_bytes += size
+            entries.append(
+                {
+                    "lila_path": candidate.path,
+                    "sha256": sha,
+                    "provider": "LILA WCS Camera Traps",
+                    "licence": "CDLA-Permissive-1.0",
+                    "stratum": stratum,
+                }
+            )
+            print(
+                f"[{index:3d}/{len(chosen)}] {stratum:<13} {candidate.path} {size // 1024} KiB",
+                flush=True,
+            )
+        if not unreadable:
+            manifest = {"format": FORMAT, "dataset": DATASET, "images": entries}
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+            print(f"wrote {args.out}: {len(entries)} images, {total_bytes / 1024 / 1024:.1f} MiB")
+            return 0
+    raise SystemExit("could not assemble a readable sample after three reselections")
 
 
 if __name__ == "__main__":

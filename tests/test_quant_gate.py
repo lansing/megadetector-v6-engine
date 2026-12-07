@@ -58,8 +58,8 @@ def test_bundled_quantization_matches_the_published_structure(
         __import__("json").loads(artifact_path(model_key, H_C.name).read_text())["activation"]
     )
     contract = load_contract(contract_path(model_key))
-    assert result.calibration["kind"] == "committed-100"
-    assert len(result.calibration["images"]) == 100
+    assert result.calibration["kind"] == "committed-set"
+    assert len(result.calibration["images"]) == 200
     from mdv6.fetch import sha256_file
 
     assert sha256_file(base_graph(model_key)) == contract["source"]["sha256"]

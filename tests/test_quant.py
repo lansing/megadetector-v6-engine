@@ -247,7 +247,7 @@ def test_committed_scales_are_complete(model_key: str, edges: int, weights: int)
     assert artifact["skipped"] == {"activation": [], "weight": []}
     assert artifact["grid"]["zero_point"] == 0
     assert artifact["grid"]["calibrator"] == "max_abs"
-    assert len(artifact["calibration"]["images"]) == 100
+    assert len(artifact["calibration"]["images"]) == 200
     assert all(value > 0 for value in artifact["activation"].values())
     assert all(value > 0 for value in artifact["weight"].values())
 
