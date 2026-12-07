@@ -5,13 +5,14 @@ quantization (Conv + backbone `Add`/`MaxPool`, per-tensor, zero-point, `region_i
 placement) and an fp16 path. RT-DETR `-c` and `-e` first; YOLOv9/v10 are registry
 placeholders.
 
-> **Status: stage 5 of 5 — v1 complete for the RT-DETR family.**
-> `build` runs fetch → export → quantize → engine → profile in one command; engines are
-> written with a provenance sidecar, a layer table and a build log, and `inspect` audits
-> int8 kernel coverage. YOLOv9/v10 remain registered placeholders with documented
-> blockers (see [docs/models.md](docs/models.md)). A separate output-format step for
-> `det`/`v9` is planned as stage 6; today the shipped `det` graph is produced by
-> `quantize`, and engines are per-GPU artifacts (no prebuilt engine is shipped).
+> **Status: stage 6 of 6 — v1 complete for the RT-DETR family.**
+> `build` runs fetch → export → quantize → format → engine → profile in one command;
+> engines are written with a provenance sidecar, a layer table and a build log, and
+> `inspect` audits int8 kernel coverage. `format` is its own stage: `det` and `v9` are
+> single-output graphs you can derive from a raw fp32/fp16 or raw quantized graph.
+> YOLOv9/v10 remain registered placeholders with documented blockers (see
+> [docs/models.md](docs/models.md)), and engines are per-GPU artifacts (no prebuilt engine
+> is shipped).
 
 ## Requirements
 
@@ -34,6 +35,7 @@ uv run mdv6 export --model rtdetr-c --precision fp32
 
 uv run mdv6 fetch-calib                  # 200 open calibration images, SHA256-verified
 uv run mdv6 quantize --model rtdetr-c --scheme h_c --scales bundled
+uv run mdv6 format --onnx artifacts/rtdetr-c_h_c_int8_raw.onnx --format det
 
 # needs a GPU + Docker (pinned TensorRT container); builds the engine and profiles it
 uv run mdv6 build --model rtdetr-c --precision int8
@@ -60,12 +62,13 @@ Generated artifacts go to `./artifacts` and honour `MDV6_ARTIFACTS_DIR`.
 | command | stage | state |
 |---|---|---|
 | `fetch` | 1 | implemented |
-| `export` | 2 | implemented (fp32/fp16, input transforms) |
+| `export` | 2 | implemented (raw fp32/fp16, input transforms) |
 | `verify` | 2 | implemented (torch↔ONNX; engine parity via GPU script) |
-| `quantize` | 3 | implemented (bundled / recompute / custom scales) |
+| `quantize` | 3 | implemented (raw QDQ; bundled / recompute / custom scales) |
+| `format` | 6 | implemented (`det`, `v9`; family auto-detect) |
 | `fetch-calib` | 3 | implemented |
 | `engine` | 4 | implemented (int8/fp16, sidecar, optional profile) |
-| `build` | 4 | implemented (fetch → export → quantize → engine → profile) |
+| `build` | 4 | implemented (fetch → export → quantize → format → engine → profile) |
 | `inspect` | 4 | implemented (ONNX graph or engine layer audit) |
 
 Stages are pure functions on files and each one owns a structural gate; see
@@ -109,7 +112,21 @@ uv sync --extra torch
 uv run mdv6 build --model rtdetr-c --precision fp16
 ```
 
-### 4. Custom calibration images (GPU)
+### 4. `det` or `v9` only (no quantization)
+
+```bash
+uv sync --extra torch
+uv run mdv6 export --model rtdetr-c --precision fp32
+uv run mdv6 format --onnx artifacts/rtdetr-c_fp32_base.onnx --format det
+uv run mdv6 format --onnx artifacts/rtdetr-c_fp32_base.onnx --format v9
+# -> artifacts/rtdetr-c_fp32_base_det.onnx / ..._v9.onnx
+```
+
+`det` is the standard `[1,300,6]` detection tensor. `v9` is the YOLOv9-compatible
+`[1,7,300]` layout (`xc,yc,w,h,c0,c1,c2`); non-winning class scores are zero, by design.
+See [docs/formats.md](docs/formats.md).
+
+### 5. Custom calibration images (GPU)
 
 Use your own images for ranges. The command prints per-tensor deviation from the bundled
 scales; the engine is then built from that non-bundled graph.
@@ -119,20 +136,22 @@ uv sync --extra onnx
 uv run mdv6 fetch --model rtdetr-c
 uv run mdv6 export --model rtdetr-c --precision fp32       # needs the torch extra if not done
 uv run mdv6 quantize --model rtdetr-c --calib-dir ./my-images
-uv run mdv6 engine --onnx artifacts/rtdetr-c_h_c_int8.onnx --precision int8
+uv run mdv6 format --onnx artifacts/rtdetr-c_h_c_int8_raw.onnx --format det
+uv run mdv6 engine --onnx artifacts/rtdetr-c_h_c_int8_det.onnx --precision int8
 ```
 
-### 5. Reproduce the committed scales (Layer 2)
+### 6. Reproduce the committed scales (Layer 2)
 
 ```bash
 uv run mdv6 fetch-calib                      # 200 images, SHA256-verified
 uv run mdv6 quantize --model rtdetr-c --scales recompute
+uv run mdv6 format --onnx artifacts/rtdetr-c_h_c_int8_raw.onnx --format det
 ```
 
 This is required to be byte-identical to the bundled scales; a difference is a hard
 verification failure, not a tolerance.
 
-### 6. Validate an engine (GPU)
+### 7. Validate an engine (GPU)
 
 ```bash
 uv run python scripts/eval_engine_accuracy.py   --engine artifacts/rtdetr-c_h_c_int8.trt   --images-list /tmp/val65.txt   --labels-dir ~/Code/pytorch-wildlife-onnx/data/md_ft/_raw/cct/labels
@@ -147,12 +166,12 @@ session-scoped.
 
 ```
 src/mdv6/          package: cli, errors, paths, registry, fetch, build (orchestrator)
-src/mdv6/{export,quant,trt,models,calib,scales}/   stages and committed data
+src/mdv6/{export,quant,format,trt,models,calib,scales}/   stages and committed data
                    models/yolov9, models/yolov10 are documented placeholders
 tests/             unit tests (CPU, no network)
 docker/            CPU export image, pinned TensorRT build image (26.01)
 scripts/           authoring and GPU diagnostics (parity, accuracy, latency, engines)
-docs/              architecture, pipeline, quantization, reproducibility, engine
+docs/              architecture, pipeline, quantization, formats, reproducibility, engine
 ```
 
 ## Licensing

@@ -18,7 +18,9 @@ future arm is a new dataclass instance, not a code path.
 | opset | 21 |
 | selected ops (`-c` / `-e`) | 66 / 170 (57 Conv + 8 Add + 1 MaxPool / 136 + 33 + 1) |
 | emitted pairs | 61 Q, 118 DQ / 165 Q, 301 DQ |
-| merged graph | 984 nodes, input `RTDETRimages`, output `det` `[1,300,6]` / 2154 nodes |
+| raw quantized graph | 951 / 2121 nodes, inputs `images`, outputs `pred_logits`/`pred_boxes` |
+| formatted `det` | 984 / 2154 nodes, output `det` `[1,300,6]` |
+| formatted `v9` | 1030 / 2200 nodes, output `v9` `[1,7,300]` |
 
 The DQ count is `Q + Conv weights` (118 = 61 + 57; 301 = 165 + 136). Biases stay float32:
 TensorRT's parser rejects INT32 bias and a float bias is valid because both DQ outputs are
@@ -85,7 +87,11 @@ round trip `--scales recompute` must reproduce the 200-frame artifacts exactly.
 ```bash
 mdv6 fetch-calib                 # 200 images, SHA256-verified, no-op when warm
 mdv6 quantize --model rtdetr-c --scheme h_c --scales bundled
+mdv6 format --onnx artifacts/rtdetr-c_h_c_int8_raw.onnx --format det
 ```
+
+`quantize` emits the raw QDQ graph; `format` owns `det`/`v9`. The converter is never
+inside the int8 region.
 
 ## Reproducibility
 
@@ -103,13 +109,15 @@ engine sidecar marked non-bundled. Exact equality is not promised there.
 
 | check | `-c` | `-e` |
 |---|---|---|
-| bundled structure | 984 / 61 / 118 | 2154 / 165 / 301 |
+| raw quantized structure | 951 / 61 / 118 | 2121 / 165 / 301 |
+| formatted `det` structure | 984 / 61 / 118 | 2154 / 165 / 301 |
+| formatted `v9` structure | 1030 / 61 / 118 | 2200 / 165 / 301 |
 | recompute vs bundled | identical | identical |
-| engine animal AP50 (65-image CCT subset) | **0.8203** | **0.8428** |
+| engine animal AP50 (65-image CCT subset) | **0.8203** | **0.8402** |
 | animal hits @0.25 (unique GT) | 55 / 57 | 55 / 57 |
 | engine convs consuming int8 | 53 / 53 | 132 / 132 |
-| latency (paired, 5 blocks, GPU Compute Time median) | 0.6521 ms | 1.677 ms |
-| ORT int8 animal AP50, same graph | 0.8220 | 0.8482 |
+| latency (paired, 5 blocks, GPU Compute Time median) | 0.6512 ms | 1.677 ms |
+| ORT int8 animal AP50, same graph (old proxy, not a gate) | 0.8220 | 0.8482 |
 | prototype FP32 `_640` reference, same scorer | 0.7974 | — |
 | activation scale deviation vs prototype WCS (100-frame set) | median 10.2 %, max 59.9 % | median 8.9 %, max 200.2 % |
 | weight scales vs prototype | identical | identical |

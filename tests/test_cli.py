@@ -15,6 +15,7 @@ COMMANDS = [
     "fetch-calib",
     "export",
     "quantize",
+    "format",
     "engine",
     "build",
     "inspect",
@@ -44,19 +45,18 @@ def test_no_command_is_a_usage_error() -> None:
     assert excinfo.value.code == ExitCode.USAGE
 
 
-@pytest.mark.parametrize(
-    ("argv", "stage"),
-    [
-        (["export", "--model", "rtdetr-c", "--precision", "fp32", "--output", "det"], 3),
-    ],
-)
-def test_stubs_fail_with_one_line_message(
-    argv: list[str], stage: int, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main(argv) == ExitCode.NOT_IMPLEMENTED
-    err = capsys.readouterr().err
-    assert "not implemented yet" in err
-    assert f"stage {stage}" in err
+def test_export_no_longer_advertises_det_or_v9() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        build_parser().parse_args(
+            ["export", "--model", "rtdetr-c", "--precision", "fp32", "--output", "det"]
+        )
+    assert excinfo.value.code == ExitCode.USAGE
+
+
+def test_format_requires_onnx_and_format() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["format", "--format", "det"])
+    assert excinfo.value.code == ExitCode.USAGE
 
 
 def test_unimplemented_model_fails_clearly(capsys: pytest.CaptureFixture[str]) -> None:

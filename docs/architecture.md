@@ -40,19 +40,20 @@ speculative abstraction beyond `ModelSpec` is built for them.
 ## 3. Stage graph
 
 ```
- fetch  ──checkpoint.pth──▶  export  ──base.onnx──▶  quantize  ──int8.onnx──▶  engine
-   │                          │                       │  ▲                        │
-   │                          └── contract.fp32.json  │  └── scales/*.json       └── engine.trt
-   │                                     (gate)       │        (bundled/recomputed)   + sidecar
-   └── cache/checkpoints/                              └── calib images (optional, recompute)
+ fetch ──checkpoint.pth──▶ export ──base.onnx──▶ quantize ──raw.onnx──▶ format ──det/v9.onnx──▶ engine
+   │                        │                    │  ▲                     │                        │
+   │                        └── contract.fp32.json│  └── scales/*.json    └── converter + sidecar  └── engine.trt
+   │                               (gate)         │     (bundled/recomputed)                        + sidecar
+   └── cache/checkpoints/                          └── calib images (optional)
 ```
 
 | stage | module | consumes | produces | gate |
 |---|---|---|---|---|
 | fetch | `fetch.py` | registry spec | `cache/checkpoints/<file>` | SHA256 + size |
-| export | `export/` | checkpoint | base ONNX, contract | node-name set, shapes, dtypes |
-| quantize | `quant/` | base ONNX + scheme + scales | int8 ONNX + sidecar | 984/61/118 (`-c`), 2154/165/301 (`-e`), no quantizer under an excluded path |
-| engine | `trt/` | int8/fp16 ONNX | engine + sidecar + layer table + log | engine loads; sidecar hashes match; 100 % int8-input convolutions |
+| export | `export/` | checkpoint | raw ONNX, contract | node-name set, shapes, dtypes |
+| quantize | `quant/` | raw ONNX + scheme + scales | raw QDQ ONNX + sidecar | 951/61/118 (`-c`), 2121/165/301 (`-e`), raw two-output IO, no quantizer under an excluded path |
+| format | `format/` | raw ONNX (fp32/fp16/QDQ) | `det` or `v9` ONNX + sidecar | single output, family-identified, Q/DQ preserved, converters unquantized |
+| engine | `trt/` | formatted or raw ONNX | engine + sidecar + layer table + log | engine loads; sidecar hashes match; 100 % int8-input convolutions |
 | verify | `scripts/parity_check.py` | torch/ONNX/engine | report | max abs error, detection-set agreement |
 
 `mdv6 build` is only an orchestrator: it runs the stages in order and skips a stage when
@@ -68,10 +69,11 @@ src/mdv6/
 ├── registry.py     ModelSpec registry: pins, sizes, licence, implemented flag
 ├── fetch.py        Zenodo download, SHA256, atomic cache
 ├── export/         torch -> ONNX, contract capture/assert, input transforms
+├── format/         det/v9 converters, family adapters, format gate, sidecar
 ├── contracts/      committed structural fingerprints of the reference FP32 graphs
 ├── parity.py       torch-vs-ONNX numeric and detection-set parity (diagnostic)
 ├── quant/          scheme, selection, calibration, QDQ, scales, gates, pipeline
-├── build.py        one-command orchestrator: fetch -> export -> quantize -> engine -> profile
+├── build.py        one-command orchestrator: fetch -> export -> quantize -> format -> engine -> profile
 ├── trt/            trtexec runner, build, profiling, sidecars, layer audits
 ├── models/
 │   ├── rtdetr/     the RT-DETR rewrite: common layers, backbone, encoder, decoder
@@ -92,9 +94,16 @@ because serialisation details may drift with a torch upgrade. The shipped quanti
 graph is a different artifact: input `RTDETRimages`, output `det` `[1,300,6]`, produced
 by merging the output converter *after* quantization.
 
-**Quantized ONNX.** 984 nodes, 61 `QuantizeLinear`, 118 `DequantizeLinear`, opset 21.
-The selected set is 66 nodes; 61 quantizers are emitted. The 5-node delta is explained
-in code (stage 3) — it is a fact of the algorithm, not an accident.
+**Raw quantized ONNX.** 951 (`-c`) / 2121 (`-e`) nodes, 61/118 and 165/301 Q/DQ,
+opset 21, inputs `images` and outputs `pred_logits`/`pred_boxes`; no converter. The
+selected set is 66/170 nodes and 61/165 quantizers are emitted — Q/DQ is per tensor edge,
+explained in `quant/qdq.py`.
+
+**Formatted ONNX.** One output: `det` `[1,300,6]` (984/2154 nodes) or `v9` `[1,7,300]`
+(1030/2200 nodes). Q/DQ counts are identical to the raw graph; converter nodes are float
+and sit after the quantized region. A `mdv6-format/1` sidecar records input hash, family,
+format, converter version and output hash. `det` is numerically pinned to the pre-format
+reference outputs; `v9` is pinned to a legacy-converter golden fixture.
 
 **Scales JSON.** Ranges keyed by ONNX tensor name, int8 activations with zero-point,
 per-tensor weights, `max_abs` rule. Generated only from the committed calibration set and
@@ -113,10 +122,10 @@ int8-conv/fp16-add writes FP16 while consuming int8).
 
 | layer | command | needs | guarantee |
 |---|---|---|---|
-| 1 | `quantize --scales bundled` | nothing | byte-stable graph; the default |
+| 1 | `quantize --scales bundled` + `format det` | nothing | byte-stable raw graph and det graph; the default |
 | 2 | `fetch-calib` + `--scales recompute` | 200 images, network once | **identical** to layer 1; enforced by test |
 | 2b | `--calib-dir DIR` | user images | deviation is printed; engine sidecar is marked non-bundled |
-| 3 | `build` from a bare clone | network + GPU | full rebuild of every artifact, engine + sidecar + profile |
+| 3 | `build` from a bare clone | network + GPU | full rebuild of every artifact: raw QDQ, formatted graph, engine + sidecar + profile |
 
 Layers 1 and 2 must agree exactly. Drift there is a bug in the calibrator or an unpinned
 dependency, never an acceptable tolerance. `docs/reproducibility.md` (stage 3) maps each
@@ -132,12 +141,13 @@ traceback because they are bugs. The codes are part of the interface and are tes
 
 | layer | content | CI |
 |---|---|---|
-| unit | registry, fetch, paths, CLI parsing, scheme selection, scale round-trip, engine naming, timing parser, sidecar hashes, layer audit | yes |
+| unit | registry, fetch, paths, CLI parsing, scheme selection, scale round-trip, engine naming, timing parser, sidecar hashes, layer audit, v9 golden, family identification | yes |
 | contract | node-name set / shapes vs committed reference (unit tests) | yes |
 | contract | real export vs the committed contract (needs torch + checkpoint) | local only |
 | parity | torch vs ONNX on a few images | yes (CPU) |
 | parity / accuracy | ONNX vs engine, engine AP50 | no — GPU scripts, run by hand |
 | build | real engine + sidecar + 5-block profile | no — needs GPU + Docker |
+| format | det parity vs frozen reference, v9 vs legacy golden, Q/DQ preservation | local artifact tests skipped in CI |
 | accuracy | mAP on labelled data | not shipped |
 
 Parity is deliberately a script, not a pipeline stage: the pipeline never blocks on it,

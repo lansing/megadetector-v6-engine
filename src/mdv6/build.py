@@ -25,6 +25,7 @@ from mdv6.errors import UsageError
 from mdv6.export.contract import assert_contract, capture, contract_path, to_json
 from mdv6.export.torch2onnx import InputTransform, artifact_name, export_onnx
 from mdv6.fetch import fetch_checkpoint
+from mdv6.format.pipeline import format_graph
 from mdv6.quant.pipeline import quantize
 from mdv6.quant.scheme import H_C
 from mdv6.registry import ModelSpec, get_spec, require_implemented
@@ -123,11 +124,11 @@ def _ensure_quantized(
     force: bool,
     progress: Callable[[str], None],
 ) -> tuple[Path, bool]:
-    target = artifacts / f"{spec.key}_{H_C.name}_int8.onnx"
+    target = artifacts / f"{spec.key}_{H_C.name}_int8_raw.onnx"
     if target.exists() and not force:
-        progress(f"int8 graph: cached ({target.name})")
+        progress(f"int8 raw graph: cached ({target.name})")
         return target, False
-    progress(f"int8 graph: quantizing with {H_C.name} (bundled scales)")
+    progress(f"int8 raw graph: quantizing with {H_C.name} (bundled scales)")
     result = quantize(
         model_key=spec.key,
         scheme=H_C,
@@ -135,7 +136,24 @@ def _ensure_quantized(
         output=target,
         scales="bundled",
     )
-    progress(f"int8 graph: {result.nodes} nodes, {result.quantize} Q, {result.dequantize} DQ")
+    progress(f"int8 raw graph: {result.nodes} nodes, {result.quantize} Q, {result.dequantize} DQ")
+    return target, True
+
+
+def _ensure_formatted(
+    spec: ModelSpec,
+    raw: Path,
+    artifacts: Path,
+    force: bool,
+    progress: Callable[[str], None],
+) -> tuple[Path, bool]:
+    target = artifacts / f"{spec.key}_{H_C.name}_int8_det.onnx"
+    if target.exists() and not force:
+        progress(f"det graph: cached ({target.name})")
+        return target, False
+    progress(f"det graph: formatting {raw.name}")
+    result = format_graph(raw, "det", output=target)
+    progress(f"det graph: {result.nodes} nodes, output det [1,300,6]")
     return target, True
 
 
@@ -185,9 +203,12 @@ def build_model(
         base, built = _ensure_fp32(spec, artifacts, force, say)
         if built:
             steps.append("export")
-        onnx_path, built = _ensure_quantized(spec, base, artifacts, force, say)
+        raw_path, built = _ensure_quantized(spec, base, artifacts, force, say)
         if built:
             steps.append("quantize")
+        onnx_path, built = _ensure_formatted(spec, raw_path, artifacts, force, say)
+        if built:
+            steps.append("format")
     else:
         onnx_path, built = _ensure_fp16(spec, artifacts, force, say)
         if built:

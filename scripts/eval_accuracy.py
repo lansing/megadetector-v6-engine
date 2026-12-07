@@ -13,7 +13,7 @@ numbers are directly comparable. Predictions are boxes in the merged graph's 640
 input space scaled to original pixels (RT-DETR stretches, no letterbox).
 
     uv run python scripts/eval_accuracy.py \
-        --onnx artifacts/rtdetr-c_h_c_int8.onnx \
+        --onnx artifacts/rtdetr-c_h_c_int8_det.onnx \
         --images-list /tmp/val65.txt \
         --labels-dir ~/Code/pytorch-wildlife-onnx/data/md_ft/_raw/cct/labels
 """

@@ -10,8 +10,10 @@ Stage numbers refer to `docs/planning/PRODUCTION-PLAN.md` (local-only).
 mdv6 fetch      checkpoint             cache/checkpoints/MDV6-apa-rtdetr-c.pth
 mdv6 export     base ONNX + contract   artifacts/rtdetr-c_fp32_base.onnx
                                        artifacts/rtdetr-c_fp32_contract.json
-mdv6 quantize   int8 ONNX + sidecar    artifacts/rtdetr-c_h_c_int8.onnx
-                                       artifacts/rtdetr-c_h_c_int8.onnx.json
+mdv6 quantize   raw QDQ + sidecar      artifacts/rtdetr-c_h_c_int8_raw.onnx
+                                       artifacts/rtdetr-c_h_c_int8_raw.onnx.json
+mdv6 format     det/v9 + sidecar       artifacts/rtdetr-c_h_c_int8_det.onnx
+                                       artifacts/rtdetr-c_h_c_int8_det.onnx.json
 mdv6 engine     engine + sidecar       artifacts/rtdetr-c_h_c_int8.trt
                                        artifacts/rtdetr-c_h_c_int8.trt.json
                                        artifacts/rtdetr-c_h_c_int8.trt.layers.json
@@ -60,24 +62,28 @@ committed contract: node names, op types, IO names/dtypes/shapes. With torch pin
 | `--input-uint8` | input `uint8`, cast to float in graph | before the stem conv |
 | `--input-nhwc` | input `[1,640,640,3]`, permute in graph | before the stem conv |
 | `--input-denorm` | input 0–255 float, `/255` in graph | before the stem conv |
-| `--output det` | `[1,300,6]` `[x1,y1,x2,y2,conf,cls]` | merged **after** quantization |
-| `--output v9` | `[1,7,300]` `[xc,yc,w,h,c0,c1,c2]` | merged **after** quantization |
 
-Ordering is a hard rule: input transforms are part of the graph that gets quantized but
-are never selected (the scheme only selects Conv/Add/MaxPool); output transforms are
-merged after quantization so their nodes stay float32. Gate: with every transform
-enabled, detections must be identical to the untransformed graph.
+`export` is **raw-only**: `pred_logits` and `pred_boxes`. Output formats are a separate
+stage (`mdv6 format`); `--output det|v9` is no longer part of `export`. Input transforms
+are part of the graph that gets quantized but are never selected (the scheme only selects
+Conv/Add/MaxPool). Gate: with every input transform enabled, detections must be identical
+to the untransformed graph.
 
 **Contract gate.** The export writes a contract file (node-name set, op types, IO names
 and shapes) and compares it to the committed reference (`772` nodes, SHA256
 `d25ec0cf…f810e`). Node-name-set equality is required; byte equality is not.
 
-## 3. `mdv6 quantize` — H_c QDQ insertion (stage 3)
+## 3. `mdv6 quantize` — H_c QDQ insertion, raw output (stage 3)
 
 ```bash
 mdv6 quantize --model rtdetr-c --scheme h_c \
   [--scales bundled|recompute] [--calib-dir DIR] [-o OUT]
 ```
+
+`quantize` is **raw-only** after stage 6: the output has `pred_logits`/`pred_boxes` and no
+converter. `format` turns that into `det`/`v9`. The name is
+`..._h_c_int8_raw.onnx`; scripts that previously treated `..._int8.onnx` as det must add
+`mdv6 format --format det`.
 
 Selection, in order and each step logged:
 
@@ -92,16 +98,34 @@ from the manifest and must produce a bit-identical table. `--calib-dir` is the c
 path: it prints per-tensor deviation from bundled ranges and marks the eventual engine
 sidecar as non-bundled.
 
-**Graph gate:** 984 nodes, 61 `QuantizeLinear`, 118 `DequantizeLinear` (`-c`);
-2154 / 165 / 301 (`-e`). Opset 21, int8 activations with zero-point 0, per-tensor weights,
-no quantizer under an excluded path. 66 nodes are selected and 61 quantizers emitted
-because Q/DQ is per tensor edge, shared by consumers — see
-[quantization.md](quantization.md) for the exact identity.
+**Raw graph gate:** 951 nodes, 61 `QuantizeLinear`, 118 `DequantizeLinear` (`-c`);
+2121 / 165 / 301 (`-e`). Opset 21, inputs `images`, outputs `pred_logits`/`pred_boxes`,
+int8 activations with zero-point 0, per-tensor weights, no quantizer under an excluded
+path. 66 nodes are selected and 61 quantizers emitted because Q/DQ is per tensor edge,
+shared by consumers — see [quantization.md](quantization.md) for the exact identity.
 
-## 4. `mdv6 engine` — TensorRT build (stage 4)
+## 4. `mdv6 format` — `det` or `v9` (stage 6)
 
 ```bash
-mdv6 engine --onnx artifacts/rtdetr-c_h_c_int8.onnx --precision int8 \
+mdv6 format --onnx artifacts/rtdetr-c_h_c_int8_raw.onnx --format det \
+  [--family auto|rtdetr|yolov9|yolov10] [-o OUT]
+```
+
+Accepts raw fp32/fp16 graphs and raw quantized graphs; rejects already formatted
+single-output graphs. The family is identified from the IO signature (never the filename)
+and dispatched through an adapter. `det` is `[1,300,6]`; `v9` is the YOLOv9-compatible
+`[1,7,300]` layout with zero non-winning class scores. Converter nodes are merged after
+Q/DQ and stay float. Output names are `det`/`v9`; default filenames strip `_raw` and add
+`_det`/`_v9`. A `mdv6-format/1` sidecar records input hash, family, format, dtype and
+output hash. See [formats.md](formats.md).
+
+**Format gate:** one output with the right name/shape/dtype; Q/DQ counts unchanged; no
+quantizer under converter names. Quantized counts: `det` 984/2154, `v9` 1030/2200.
+
+## 5. `mdv6 engine` — TensorRT build (stage 4)
+
+```bash
+mdv6 engine --onnx artifacts/rtdetr-c_h_c_int8_det.onnx --precision int8 \
   [--workspace-mib 2048] [--docker|--no-docker] [--profile] [-o OUT]
 ```
 
@@ -117,19 +141,19 @@ artifacts** and the sidecar is how a consumer knows which GPU produced one. A mi
 mismatched sidecar makes the engine invalid. `--profile` stores a five-block
 GPU-Compute-Time median in the sidecar.
 
-## 5. `mdv6 build` — orchestrator (stage 4)
+## 6. `mdv6 build` — orchestrator (stage 4)
 
 ```bash
 mdv6 build --model rtdetr-c --precision {int8,fp16} [--force] [--workspace-mib N] [-o OUT]
 ```
 
-fetch → export → quantize → engine → profile. A stage is skipped when its output exists
+fetch → export → quantize → format det → engine → profile. A stage is skipped when its output exists
 and is valid; `--force` reruns everything. fp16 requires no calibration step at all.
 Profiling is on by default (`--no-profile` skips it) and uses five blocks of 1000
 iterations with spin-wait, reporting the GPU Compute Time median and CoV. A clean
 `--precision int8` run takes about 30 s with a warm checkpoint cache; `fp16` about 25 s.
 
-## 6. `mdv6 fetch-calib` — calibration images (stage 3)
+## 7. `mdv6 fetch-calib` — calibration images (stage 3)
 
 ```bash
 mdv6 fetch-calib [--force] [--cache-dir DIR]
@@ -149,10 +173,11 @@ licence. Human and vehicle frames remain unavailable (WCS privacy exclusion and 
 mirror blobs), so the quota is reallocated and documented. Once committed the manifest is
 immutable; superseded sets are replaced, not silently mixed.
 
-## 7. `mdv6 inspect` and `mdv6 verify` (stages 2 and 4)
+## 8. `mdv6 inspect` and `mdv6 verify` (stages 2, 4 and 6)
 
 `inspect` audits one artifact without benchmarking: node/Q-DQ counts and quantizer
-placement for an ONNX graph; layer counts, int8-input/output share per region, and
+placement for an ONNX graph (including formatted single-output graphs); layer counts,
+int8-input/output share per region, and
 Cast/Reformat/Scale residue for an engine, with a GPU-name warning when the sidecar's GPU
 does not match the current one. Int8 **input** share is the reported metric: a fused
 int8 conv writing an fp16 residual is still an int8 kernel.
@@ -168,7 +193,7 @@ max absolute error per output tensor and detection-set agreement. `verify --engi
 deliberately points at the GPU scripts instead of running Docker from the CLI. The
 pipeline never blocks on parity; a human runs it when changing the rewrite or quantizer.
 
-## 8. Failure behaviour
+## 9. Failure behaviour
 
 | failure | exit | behaviour |
 |---|---|---|

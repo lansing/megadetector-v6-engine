@@ -13,6 +13,11 @@ and what is missing, so the refusal is a design statement rather than a TODO.
 | YOLOv9 | `yolov9-c` | registered, not implemented | upstream export, MD5 only | YOLOv9-style `[B,7,N]` |
 | YOLOv10 | `yolov10-c` | registered, not implemented | upstream export, MD5 only | native `[B,N,6]`; optional YOLOv9-compatible `[B,7,N]` |
 
+The `format` stage has a family-adapter registry designed for these contracts. Only the
+RT-DETR adapter is implemented (formats `det` and `v9`); YOLOv9/v10 adapters are
+recognised-but-not-implemented placeholders, and family identification fails closed. This
+does not change the fact that neither YOLO family has a source graph or SHA256 pin here.
+
 ## RT-DETR (implemented)
 
 - **Weights:** `MDV6-apa-rtdetr-{c,e}.pth` from Zenodo record 15398270, Apache-2.0,
@@ -26,8 +31,9 @@ and what is missing, so the refusal is a design statement rather than a TODO.
   `0=animal, 1=person, 2=vehicle`. Boxes are scaled by the consumer to original pixels.
 - **Precision:** fp32 and fp16 raw exports; H_c int8 after quantization. The det
   converter is merged after Q/DQ so it stays float.
-- **Gates:** raw FP32 contract (772 / 1655 nodes, node-name set) and quantized structure
-  (984/61/118, 2154/165/301); engine accuracy gate on the 65-image CCT subset.
+- **Gates:** raw FP32 contract (772 / 1655 nodes, node-name set); raw quantized structure
+  (951/61/118, 2121/165/301); formatted `det` structure (984 / 2154 nodes); engine
+  accuracy gate on the 65-image CCT subset.
 
 ## YOLOv9 (registered placeholder)
 

@@ -9,17 +9,20 @@ slow or wrong.
 ## One command
 
 ```bash
-mdv6 build --model rtdetr-c --precision int8      # fetch -> export -> quantize -> engine -> profile
+mdv6 build --model rtdetr-c --precision int8      # fetch -> export -> quantize -> format det -> engine -> profile
 mdv6 build --model rtdetr-c --precision fp16      # no calibration step
 ```
 
 The int8 path reuses the FP32 export and the committed scales; the fp16 path exports the
 float graph and builds with `--fp16` only. Existing artifacts are reused unless `--force`
 is passed. Every stage's input is verified before use: checkpoint SHA256, FP32 contract,
-quantized structural gate + scale base hash, and the engine sidecar written last.
+raw quantized structural gate + format gate + scale base hash, and the engine sidecar
+written last.
 
 `mdv6 engine --onnx PATH --precision {int8,fp16}` builds a given graph without the
-pipeline, e.g. a hand-made variant. `--docker` forces the container, `--no-docker` the
+pipeline, e.g. a hand-made variant. The shipped pipeline feeds it the `det` graph from
+`mdv6 format`; a raw quantized graph also builds, for consumers doing their own
+post-processing. `--docker` forces the container, `--no-docker` the
 host binary; the default prefers a host `trtexec` and falls back to Docker.
 
 ## Build recipe
@@ -99,7 +102,7 @@ same scorer as the prototype:
 |---|---|---|
 | prototype `H_c` int8 (WCS scales) | 0.8145 | 54/57 |
 | shipped `rtdetr-c_h_c_int8.trt` (open 200-image scales) | **0.8203** | 55/57 |
-| shipped `rtdetr-e_h_c_int8.trt` | **0.8428** | 55/57 |
+| shipped `rtdetr-e_h_c_int8.trt` | **0.8402** | 55/57 |
 
 Gate: within 0.01 AP50 of 0.8149 and at least 51/57 animals → pass. ORT had reported 0.8220
 for the same `-c` graph, but ORT only fused 22 of 57 convolutions into `QLinearConv`; the
@@ -119,6 +122,7 @@ but the A400 result is cited, not re-measured.
 * a GPU/SM mismatch (inspect warns; the engine may still load if TRT supports the target,
   but the latency/accuracy claim no longer applies);
 * a sidecar from a different TensorRT version than the one on the host;
-* a quantized graph whose structural gate failed before the build (the build never runs).
+* a quantized graph whose raw/format structural gate failed before the build (the build
+  never runs).
 
 `mdv6 inspect --engine` and `mdv6 verify` enforce the first.

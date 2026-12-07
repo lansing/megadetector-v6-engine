@@ -15,7 +15,11 @@ from mdv6 import paths
 from mdv6.calib import load_manifest
 from mdv6.export.contract import contract_path, load_contract
 from mdv6.export.torch2onnx import artifact_name
-from mdv6.quant.check import EXPECTED, check_structure
+from mdv6.quant.check import (
+    EXPECTED_RAW,
+    check_det_structure,
+    check_raw_structure,
+)
 from mdv6.quant.pipeline import cached_calibration_paths, quantize
 from mdv6.quant.scales import artifact_path
 from mdv6.quant.scheme import H_C
@@ -41,12 +45,12 @@ def test_bundled_quantization_matches_the_published_structure(
     model_key: str, tmp_path: Path
 ) -> None:
     require_bundled(model_key)
-    expected = EXPECTED[model_key]
+    expected = EXPECTED_RAW[model_key]
     result = quantize(
         model_key=model_key,
         scheme=H_C,
         base_path=base_graph(model_key),
-        output=tmp_path / f"{model_key}_h_c_int8.onnx",
+        output=tmp_path / f"{model_key}_h_c_int8_raw.onnx",
         scales="bundled",
     )
     assert (result.nodes, result.quantize, result.dequantize) == (
@@ -63,6 +67,8 @@ def test_bundled_quantization_matches_the_published_structure(
     from mdv6.fetch import sha256_file
 
     assert sha256_file(base_graph(model_key)) == contract["source"]["sha256"]
+    problems = check_raw_structure(__import__("onnx").load(str(result.output)), model_key, H_C)
+    assert problems == []
 
 
 @pytest.mark.parametrize("model_key", MODELS)
@@ -80,7 +86,7 @@ def test_recompute_is_byte_identical_to_bundled(model_key: str, tmp_path: Path) 
         output=tmp_path / f"{model_key}_h_c_int8_recomputed.onnx",
         scales="recompute",
     )
-    expected = EXPECTED[model_key]
+    expected = EXPECTED_RAW[model_key]
     assert (result.nodes, result.quantize, result.dequantize) == (
         expected.nodes,
         expected.quantize,
@@ -93,8 +99,10 @@ def test_quantized_artifacts_pass_the_structure_gate_if_present() -> None:
     import onnx
 
     for model_key in MODELS:
-        path = ARTIFACTS / f"{model_key}_h_c_int8.onnx"
-        if not path.exists():
-            pytest.skip(f"quantized graph not present: {path}")
-        problems = check_structure(onnx.load(str(path)), model_key, H_C)
-        assert problems == []
+        raw = ARTIFACTS / f"{model_key}_h_c_int8_raw.onnx"
+        det = ARTIFACTS / f"{model_key}_h_c_int8_det.onnx"
+        if not raw.exists():
+            pytest.skip(f"raw quantized graph not present: {raw}")
+        assert check_raw_structure(onnx.load(str(raw)), model_key, H_C) == []
+        if det.exists():
+            assert check_det_structure(onnx.load(str(det)), model_key, H_C) == []

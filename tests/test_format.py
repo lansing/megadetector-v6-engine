@@ -1,0 +1,253 @@
+"""Format-stage tests: det parity, v9 goldens, family identification and gates."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import onnx
+import onnxruntime as ort
+import pytest
+import torch
+from onnx import TensorProto, helper
+
+from mdv6 import paths
+from mdv6.errors import NotImplementedYet, UsageError
+from mdv6.format.check import check_format
+from mdv6.format.converters import DetToV9Converter, export_converter, looks_formatted
+from mdv6.format.families import identify_family
+from mdv6.format.pipeline import format_graph
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+ARTIFACTS = paths.artifacts_root()
+C_RAW = ARTIFACTS / "rtdetr-c_h_c_int8_raw.onnx"
+C_DET = ARTIFACTS / "rtdetr-c_h_c_int8_det.onnx"
+C_V9 = ARTIFACTS / "rtdetr-c_h_c_int8_v9.onnx"
+
+
+def synthetic_inputs() -> dict[str, np.ndarray]:
+    """The deterministic inputs used when freezing the det reference fixture."""
+    rng = np.random.default_rng(1234)
+    return {
+        "zeros": np.zeros((1, 3, 640, 640), dtype=np.float32),
+        "half": np.full((1, 3, 640, 640), 0.5, dtype=np.float32),
+        "random": rng.random((1, 3, 640, 640), dtype=np.float32),
+    }
+
+
+def tiny_raw_graph() -> onnx.ModelProto:
+    """A minimal two-output graph with the RT-DETR signature, for identification tests."""
+    graph = helper.make_graph(
+        [
+            helper.make_node("Identity", ["images"], ["pred_logits"], name="to_logits"),
+            helper.make_node("Identity", ["images"], ["pred_boxes"], name="to_boxes"),
+        ],
+        "raw",
+        [helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 3, 640, 640])],
+        [
+            helper.make_tensor_value_info("pred_logits", TensorProto.FLOAT, [1, 300, 3]),
+            helper.make_tensor_value_info("pred_boxes", TensorProto.FLOAT, [1, 300, 4]),
+        ],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 21)])
+    model.ir_version = 10
+    return model
+
+
+# --- v9 contract ------------------------------------------------------------
+
+
+def test_v9_converter_matches_the_legacy_golden() -> None:
+    golden = json.loads((FIXTURES / "v9_golden.json").read_text())
+    det = torch.tensor(golden["det"], dtype=torch.float32)
+    expected = torch.tensor(golden["v9"], dtype=torch.float32)
+    with torch.no_grad():
+        actual = DetToV9Converter()(det[None])
+    assert actual.shape == (1, 7, 5)
+    assert torch.equal(actual[0], expected)
+
+
+def test_v9_class_scores_are_zero_except_the_winner() -> None:
+    det = torch.tensor(
+        [[10.0, 20.0, 30.0, 40.0, 0.9, 2.0], [0.0, 0.0, 10.0, 10.0, 0.4, 0.0]],
+        dtype=torch.float32,
+    )[None]
+    with torch.no_grad():
+        out = DetToV9Converter()(det)
+    assert out.shape == (1, 7, 2)
+    assert out[0, 0, 0].item() == pytest.approx(20.0)
+    assert out[0, 1, 0].item() == pytest.approx(30.0)
+    assert out[0, 2, 0].item() == pytest.approx(20.0)
+    assert out[0, 3, 0].item() == pytest.approx(20.0)
+    assert out[0, 4:, 0].tolist() == pytest.approx([0.0, 0.0, 0.9])
+    assert out[0, 4:, 1].tolist() == pytest.approx([0.4, 0.0, 0.0])
+
+
+def test_v9_converter_clamps_out_of_range_class_ids() -> None:
+    row = torch.tensor([[1.0, 2.0, 3.0, 4.0, 0.5, 7.0]], dtype=torch.float32)[None]
+    with torch.no_grad():
+        out = DetToV9Converter()(row)
+    assert out[0, 6, 0].item() == pytest.approx(0.5)
+
+
+def test_v9_converter_only_supports_three_classes() -> None:
+    with pytest.raises(NotImplementedError, match="3 classes"):
+        DetToV9Converter(num_classes=4)
+
+
+def test_fp16_converter_export_is_typed(tmp_path: Path) -> None:
+    path = tmp_path / "det_fp16.onnx"
+    export_converter(path, "det", "float16")
+    model = onnx.load(str(path))
+    assert model.graph.output[0].type.tensor_type.elem_type == TensorProto.FLOAT16
+    assert all(init.data_type == TensorProto.FLOAT16 for init in model.graph.initializer)
+
+
+# --- family identification --------------------------------------------------
+
+
+def test_rtdetr_signature_is_identified() -> None:
+    assert identify_family(tiny_raw_graph()) == "rtdetr"
+
+
+def test_formatted_graph_is_rejected() -> None:
+    model = tiny_raw_graph()
+    del model.graph.output[:]
+    model.graph.output.append(helper.make_tensor_value_info("det", TensorProto.FLOAT, [1, 300, 6]))
+    assert looks_formatted(model) == "det"
+    with pytest.raises(UsageError, match="already formatted"):
+        identify_family(model)
+
+
+def test_unknown_signature_fails_closed() -> None:
+    model = tiny_raw_graph()
+    del model.graph.output[:]
+    model.graph.output.append(
+        helper.make_tensor_value_info("something", TensorProto.FLOAT, [1, 10])
+    )
+    with pytest.raises(UsageError, match="unrecognised graph family"):
+        identify_family(model)
+
+
+def test_explicit_family_mismatch_is_rejected() -> None:
+    with pytest.raises(UsageError, match="does not match"):
+        identify_family(tiny_raw_graph(), "yolov9")
+
+
+def test_explicit_yolo_family_is_not_implemented() -> None:
+    model = tiny_raw_graph()
+    del model.graph.output[:]
+    model.graph.output.append(helper.make_tensor_value_info("raw", TensorProto.FLOAT, [1, 10]))
+    with pytest.raises(NotImplementedYet, match="YOLOv9 graph formatting"):
+        identify_family(model, "yolov9")
+
+
+def test_already_formatted_input_is_rejected_by_pipeline(tmp_path: Path) -> None:
+    model = tiny_raw_graph()
+    del model.graph.output[:]
+    model.graph.output.append(helper.make_tensor_value_info("det", TensorProto.FLOAT, [1, 300, 6]))
+    path = tmp_path / "formatted.onnx"
+    onnx.save(model, str(path))
+    with pytest.raises(UsageError, match="already formatted"):
+        format_graph(path, "det")
+
+
+# --- real-artifact gates (local only) --------------------------------------
+
+
+def require(path: Path) -> None:
+    if not path.exists():
+        pytest.skip(f"artifact not built: {path}")
+
+
+@pytest.mark.parametrize(
+    ("model_key", "raw_name", "det_nodes", "v9_nodes"),
+    [
+        ("rtdetr-c", C_RAW, 984, 1030),
+        ("rtdetr-e", ARTIFACTS / "rtdetr-e_h_c_int8_raw.onnx", 2154, 2200),
+    ],
+)
+def test_formatted_graphs_pass_the_gate(
+    model_key: str, raw_name: Path, det_nodes: int, v9_nodes: int, tmp_path: Path
+) -> None:
+    require(raw_name)
+    model = onnx.load(str(raw_name))
+    q = sum(1 for node in model.graph.node if node.op_type == "QuantizeLinear")
+    dq = sum(1 for node in model.graph.node if node.op_type == "DequantizeLinear")
+    det = format_graph(raw_name, "det", output=tmp_path / f"{model_key}_det.onnx")
+    assert det.nodes == det_nodes
+    assert (
+        check_format(
+            onnx.load(str(det.output)),
+            format_name="det",
+            dtype="float32",
+            model_key=model_key,
+            quantized=True,
+            q_before=q,
+            dq_before=dq,
+        )
+        == []
+    )
+    v9 = format_graph(raw_name, "v9", output=tmp_path / f"{model_key}_v9.onnx")
+    assert v9.nodes == v9_nodes
+    assert (
+        check_format(
+            onnx.load(str(v9.output)),
+            format_name="v9",
+            dtype="float32",
+            model_key=model_key,
+            quantized=True,
+            q_before=q,
+            dq_before=dq,
+        )
+        == []
+    )
+
+
+def test_det_output_matches_the_frozen_reference() -> None:
+    require(C_DET)
+    reference = np.load(FIXTURES / "rtdetr-c_det_reference.npz")
+    session = ort.InferenceSession(str(C_DET), providers=["CPUExecutionProvider"])
+    input_name = session.get_inputs()[0].name
+    for label, array in synthetic_inputs().items():
+        det = session.run(None, {input_name: array})[0][0]
+        assert np.array_equal(det, reference[label]), label
+
+
+def test_quantized_format_keeps_qdq_and_converter_float() -> None:
+    require(C_DET)
+    model = onnx.load(str(C_DET))
+    assert sum(1 for node in model.graph.node if node.op_type == "QuantizeLinear") == 61
+    assert sum(1 for node in model.graph.node if node.op_type == "DequantizeLinear") == 118
+    converter_qdq = [
+        node.name
+        for node in model.graph.node
+        if node.op_type in {"QuantizeLinear", "DequantizeLinear"}
+        and node.name.startswith("OutputConverter")
+    ]
+    assert converter_qdq == []
+
+
+def test_format_sidecar_records_family_and_hashes() -> None:
+    require(C_DET)
+    payload = json.loads(C_DET.with_name(C_DET.name + ".json").read_text())
+    assert payload["format"] == "mdv6-format/1"
+    assert payload["family"] == "rtdetr"
+    assert payload["output_format"] == "det"
+    assert payload["output"]["sha256"]
+    assert payload["input"]["sha256"]
+
+
+def test_format_gate_rejects_a_missing_output() -> None:
+    problems = check_format(tiny_raw_graph(), format_name="det", dtype="float32", model_key=None)
+    assert any("outputs" in problem for problem in problems)
+
+
+def test_format_gate_rejects_wrong_shape() -> None:
+    model = onnx.load(str(C_DET)) if C_DET.exists() else None
+    if model is None:
+        pytest.skip("det artifact not built")
+    model.graph.output[0].type.tensor_type.shape.dim[1].dim_value = 7
+    problems = check_format(model, format_name="det", dtype="float32")
+    assert any("shape" in problem for problem in problems)

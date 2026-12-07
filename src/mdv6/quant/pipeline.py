@@ -1,4 +1,4 @@
-"""Quantization pipeline: scales -> QDQ -> output converter -> structural gate.
+"""Quantization pipeline: scales -> QDQ -> raw-graph structural gate.
 
 Kept out of ``cli.py`` so the same steps are callable from tests and scripts. The three
 scale sources are:
@@ -22,10 +22,9 @@ import onnx
 from mdv6 import paths
 from mdv6.calib import CalibEntry, load_manifest
 from mdv6.errors import UsageError, VerificationError
-from mdv6.export.transforms.output import converter_tempmodel, merge_output_converter
 from mdv6.fetch import sha256_file
 from mdv6.quant.calibrate import collect_stats, summarise
-from mdv6.quant.check import check_structure
+from mdv6.quant.check import check_raw_structure
 from mdv6.quant.qdq import apply_qdq, plan_pairs
 from mdv6.quant.scales import (
     activation_scale_map,
@@ -237,21 +236,15 @@ def quantize(
         weight,
         skipped_weights,
     )
-    converter, temp_path = converter_tempmodel()
-    try:
-        merged = merge_output_converter(quantized, converter)
-    finally:
-        temp_path.unlink(missing_ok=True)
-
-    problems = check_structure(merged, model_key, scheme)
+    problems = check_raw_structure(quantized, model_key, scheme)
     if problems:
         raise VerificationError("structural gate failed:\n  " + "\n  ".join(problems))
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    onnx.save(merged, str(output))
-    nodes = len(merged.graph.node)
-    q = sum(1 for node in merged.graph.node if node.op_type == "QuantizeLinear")
-    dq = sum(1 for node in merged.graph.node if node.op_type == "DequantizeLinear")
+    onnx.save(quantized, str(output))
+    nodes = len(quantized.graph.node)
+    q = sum(1 for node in quantized.graph.node if node.op_type == "QuantizeLinear")
+    dq = sum(1 for node in quantized.graph.node if node.op_type == "DequantizeLinear")
 
     deviations: list[tuple[str, float]] = []
     if mode == "custom" and bundled is not None:
@@ -264,7 +257,10 @@ def quantize(
         "scheme": scheme.name,
         "base": {"file": base_path.name, "sha256": base_sha},
         "output": {"file": output.name, "sha256": sha256_file(output)},
+        "graph": "raw",
         "counts": {"nodes": nodes, "quantize": q, "dequantize": dq},
+        "inputs": [value.name for value in quantized.graph.input],
+        "outputs": [value.name for value in quantized.graph.output],
         "scales": {
             "kind": mode,
             "artifact": artifact_path(model_key, scheme.name).name,

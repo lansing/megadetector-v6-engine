@@ -29,7 +29,7 @@ exit codes:
   5 registered but not implemented yet
 
 pipeline status:
-  implemented: fetch, export, verify, fetch-calib, quantize, engine, build, inspect
+  implemented: fetch, export, verify, fetch-calib, quantize, format, engine, build, inspect
   ONNX vs engine parity and latency comparison are GPU scripts (see docs/engine.md)
 """
 
@@ -70,8 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument(
         "--input-denorm", action="store_true", help="accept 0-255 float, divide by 255 in graph"
     )
-    export.add_argument("--output", choices=["raw", "det", "v9"], default="raw")
-    export.add_argument("-o", "--out", type=Path, default=None, help="output ONNX path")
+    export.add_argument("-o", "--out", type=Path, default=None, help="output ONNX path (raw)")
     export.set_defaults(handler=_cmd_export)
 
     quantize = sub.add_parser("quantize", help="insert H_c QDQ quantization into an ONNX graph")
@@ -86,6 +85,18 @@ def build_parser() -> argparse.ArgumentParser:
     quantize.add_argument("--calib-dir", type=Path, default=None)
     quantize.add_argument("-o", "--out", type=Path, default=None, help="output ONNX path")
     quantize.set_defaults(handler=_cmd_quantize)
+
+    format_parser = sub.add_parser("format", help="convert a raw ONNX graph to det or v9 output")
+    format_parser.add_argument("--onnx", type=Path, required=True, metavar="PATH")
+    format_parser.add_argument("--format", required=True, choices=["det", "v9"])
+    format_parser.add_argument(
+        "--family",
+        default="auto",
+        choices=["auto", "rtdetr", "yolov9", "yolov10"],
+        help="graph family; auto identifies by IO signature (default)",
+    )
+    format_parser.add_argument("-o", "--out", type=Path, default=None, help="output ONNX path")
+    format_parser.set_defaults(handler=_cmd_format)
 
     engine = sub.add_parser("engine", help="build a TensorRT engine from an ONNX graph")
     engine.add_argument("--onnx", type=Path, required=True, metavar="PATH")
@@ -219,8 +230,6 @@ def _cmd_export(args: argparse.Namespace) -> int:
     require_implemented(spec)
     if spec.family != "rtdetr":
         raise stage_stub(f"export for the {spec.family} family", stage=5)
-    if args.output != "raw":
-        raise stage_stub("export --output det/v9 (merged after quantization)", stage=3)
 
     checkpoint = paths.checkpoints_dir() / spec.filename
     if not checkpoint.exists():
@@ -291,7 +300,7 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
         )
     mode = "custom" if args.calib_dir is not None else args.scales
     output = args.out or (
-        paths.ensure_dir(paths.artifacts_root()) / f"{spec.key}_{scheme.name}_int8.onnx"
+        paths.ensure_dir(paths.artifacts_root()) / f"{spec.key}_{scheme.name}_int8_raw.onnx"
     )
 
     result = quantize(
@@ -304,7 +313,10 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
         progress=lambda line: print(f"  {line}"),
     )
     print(f"wrote {result.output}")
-    print(f"structure: {result.nodes} nodes, {result.quantize} Q, {result.dequantize} DQ")
+    print(
+        f"structure: {result.nodes} nodes, {result.quantize} Q, "
+        f"{result.dequantize} DQ (raw outputs; run 'mdv6 format' for det/v9)"
+    )
     print(
         f"scales: {result.scales_kind}, {result.activation_edges} activation edges, "
         f"{result.weights} weights"
@@ -316,6 +328,23 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
         )
         for name, value in result.deviations[:5]:
             print(f"  {value:8.2%}  {name}")
+    print(f"sidecar: {result.sidecar}")
+    return int(ExitCode.OK)
+
+
+def _cmd_format(args: argparse.Namespace) -> int:
+    from mdv6.format.pipeline import format_graph
+
+    result = format_graph(
+        args.onnx,
+        args.format,
+        output=args.out,
+        family=args.family,
+        progress=lambda line: print(f"  {line}"),
+    )
+    print(f"wrote {result.output}")
+    print(f"family: {result.family}  format: {result.format_name}  dtype: {result.dtype}")
+    print(f"structure: {result.nodes} nodes, {result.quantize} Q, {result.dequantize} DQ")
     print(f"sidecar: {result.sidecar}")
     return int(ExitCode.OK)
 
