@@ -1,0 +1,133 @@
+# Architecture
+
+`mdv6` turns a MegaDetector v6 checkpoint into a TensorRT engine through a sequence of
+file-to-file stages. This document states the invariants; [pipeline.md](pipeline.md)
+walks the commands.
+
+## 1. Scope
+
+- **v1 target:** RT-DETR `rtdetr-c` and `rtdetr-e`, int8 `H_c` scheme and fp16.
+- **Shipped quantization:** `int8_hybrid_conv_bb_blanket_ri_int8zp` — Conv (all),
+  residual-only `Add` and the backbone `MaxPool`, excluding the five detection heads,
+  int8 zero-point activations on a per-tensor grid, per-tensor weights, `region_input`
+  placement, no backbone folding, `max_abs` calibration, opset 21.
+- **Out of scope for v1:** training, fine-tuning, low-bit quantization, a service or
+  inference SDK, and claims that an engine is portable between GPUs.
+
+YOLOv9/v10 are registered as `implemented=False`: they exist in the registry and the CLI
+so the surface is already shaped for them, and they fail with an explanation instead of
+a traceback. No speculative abstraction beyond `ModelSpec` is built for them.
+
+## 2. Design principles
+
+1. **Stages are pure functions on files.** Each stage reads artifacts and writes
+   artifacts; it never reaches into another stage's internals. That is what makes
+   `--resume`, partial runs and independent tests possible.
+2. **The graph is the contract, not the code.** Every stage has a structural gate —
+   node counts, dtypes, shapes, hashes — that fails loudly on drift. Silent success is
+   the failure mode being engineered out.
+3. **Committed scales beat recomputed scales.** The repo ships the derived `H_c` scale
+   tables. `--scales bundled` is the default and is bit-identical to `--scales
+   recompute` on the committed calibration set.
+4. **Quantization is data, not code.** A scheme is a declarative `QuantScheme`; adding
+   one must not touch the rewriter.
+5. **Everything that costs a GPU is opt-in and labelled.** CPU-only is the default path.
+6. **Attribute loudly.** The model definition is a rewrite of `rtdetrv2_pytorch`; the
+   weights are MegaDetector's. Both are named in source headers and in `NOTICE`.
+
+## 3. Stage graph
+
+```
+ fetch  ──checkpoint.pth──▶  export  ──base.onnx──▶  quantize  ──int8.onnx──▶  engine
+   │                          │                       │  ▲                        │
+   │                          └── contract.fp32.json  │  └── scales/*.json       └── engine.trt
+   │                                     (gate)       │        (bundled/recomputed)   + sidecar
+   └── cache/checkpoints/                              └── calib images (optional, recompute)
+```
+
+| stage | module | consumes | produces | gate |
+|---|---|---|---|---|
+| fetch | `fetch.py` | registry spec | `cache/checkpoints/<file>` | SHA256 + size |
+| export | `export/` | checkpoint | base ONNX, contract | node-name set, shapes, dtypes |
+| quantize | `quant/` | base ONNX + scheme + scales | int8 ONNX | 984 nodes, 61 Q, 118 DQ, no quantizer under an excluded path |
+| engine | `trt/` | int8 ONNX | engine + sidecar | engine loads; sidecar complete |
+| verify | `scripts/parity_check.py` | torch/ONNX/engine | report | max abs error, detection-set agreement |
+
+`mdv6 build` is only an orchestrator: it runs the stages in order and skips a stage when
+its output already exists and is current, keyed by the input artifact's SHA256.
+
+## 4. Modules
+
+```
+src/mdv6/
+├── cli.py          argparse-only command surface; all commands registered
+├── errors.py       typed exceptions -> stable exit codes
+├── paths.py        cache/artifact resolution (env-overridable, no global state)
+├── registry.py     ModelSpec registry: pins, sizes, licence, implemented flag
+├── fetch.py        Zenodo download, SHA256, atomic cache
+├── export/         torch -> ONNX, optional in-graph input/output transforms
+├── quant/          scheme, node selection, calibration, QDQ, scales, checks
+├── trt/            trtexec build, profiling, sidecar metadata
+├── models/         the RT-DETR rewrite (stage 2) + model family placeholders
+├── calib/          manifest.json only — no images in git
+└── scales/         committed scale tables derived from the calibration set
+```
+
+## 5. Artifact contracts
+
+**Base ONNX.** Input `RTDETRimages` `[1,3,640,640]` float32, output `det` `[1,300,6]` as
+`[x1,y1,x2,y2,conf,class_id]` in input-space pixels. The reference FP32 graph has 772
+nodes and SHA256 `d25ec0cf…f810e`. Exact byte equality across torch versions is not
+required; node-name-set and per-node op/IO equality is.
+
+**Quantized ONNX.** 984 nodes, 61 `QuantizeLinear`, 118 `DequantizeLinear`, opset 21.
+The selected set is 66 nodes; 61 quantizers are emitted. The 5-node delta is explained
+in code (stage 3) — it is a fact of the algorithm, not an accident.
+
+**Scales JSON.** Ranges keyed by ONNX tensor name, int8 activations with zero-point,
+per-tensor weights, `max_abs` rule. Generated only from the committed calibration set.
+
+**Engine sidecar.** Written next to every engine: ONNX SHA256, engine SHA256, TensorRT
+version, GPU name, SM count, driver, build flags, build timestamp, workspace size, and
+whether ranges were bundled or custom. An engine without a sidecar is invalid, because
+an engine is a per-GPU artifact and portability is explicitly not claimed.
+
+## 6. Reproducibility layers
+
+| layer | command | needs | guarantee |
+|---|---|---|---|
+| 1 | `quantize --scales bundled` | nothing | byte-stable graph; the default |
+| 2 | `fetch-calib` + `--scales recompute` | 100 images, network once | **identical** to layer 1; enforced by test |
+| 2b | `--calib-dir DIR` | user images | deviation is printed; engine sidecar is marked non-bundled |
+| 3 | `build` from a bare clone | network + GPU | full rebuild of every artifact |
+
+Layers 1 and 2 must agree exactly. Drift there is a bug in the calibrator or an unpinned
+dependency, never an acceptable tolerance. `docs/reproducibility.md` (stage 3) maps each
+README claim to the layer it rests on.
+
+## 7. Error model
+
+Expected failures raise a subclass of `Mdv6Error` carrying a stable `ExitCode`. The CLI
+prints one line on stderr and exits with that code; unexpected exceptions keep their
+traceback because they are bugs. The codes are part of the interface and are tested.
+
+## 8. Testing layers
+
+| layer | content | CI |
+|---|---|---|
+| unit | registry, fetch, paths, CLI parsing, scheme selection, scale round-trip | yes |
+| contract | node-name set / shapes against a committed reference graph | yes |
+| parity | torch vs ONNX on a few images | yes (CPU) |
+| parity | ONNX vs engine | no — GPU script, run by hand |
+| accuracy | mAP on labelled data | not shipped |
+
+Parity is deliberately a script, not a pipeline stage: the pipeline never blocks on it,
+and a human runs it when changing the model rewrite or the quantizer.
+
+## 9. Attribution
+
+`rtdetrv2_pytorch` (Apache-2.0) is reimplemented, not vendored; module and state_dict
+names match upstream so published checkpoints and scale tables apply. Weights come from
+Zenodo 15398270 (Apache-2.0), downloaded never committed. Calibration images come from
+LILA WCS (CDLA-Permissive-1.0), referenced by path and hash, never committed. `NOTICE`
+records all of it.

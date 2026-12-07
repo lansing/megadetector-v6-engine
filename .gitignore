@@ -13,6 +13,8 @@ build/
 # artifacts: never committed
 *.onnx
 *.engine
+*.trt
+*.plan
 *.pth
 *.pt
 *.pkl
@@ -21,6 +23,7 @@ artifacts/
 *.log
 
 # tooling
+.DS_Store
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/

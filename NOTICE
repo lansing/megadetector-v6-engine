@@ -1,0 +1,51 @@
+MegaDetector v6 Engine (mdv6)
+Copyright 2026 Max
+
+This product includes software developed by third parties. Attribution is recorded here
+and in the source headers of the files concerned.
+
+--------------------------------------------------------------------------------
+1. Model definition — rtdetrv2_pytorch
+--------------------------------------------------------------------------------
+The model definition in src/mdv6/models/ (stage 2 onward) is a reimplementation of the
+RT-DETR v2 architecture, written against the public source of:
+
+  rtdetrv2_pytorch — https://github.com/lyuwenyu/RT-DETR
+  Licence: Apache-2.0
+
+It is a rewrite for ONNX/TensorRT export, not a copy: module names and state_dict keys
+deliberately match upstream so that published checkpoints and committed scale tables
+apply. The commit read during the port is recorded in the header of each rewritten
+module and in docs/models.md.
+
+--------------------------------------------------------------------------------
+2. Weights — MegaDetector v6
+--------------------------------------------------------------------------------
+MegaDetector v6 checkpoints are downloaded at runtime from Zenodo record 15398270:
+
+  https://zenodo.org/records/15398270
+  Models: MDV6-apa-rtdetr-c.pth, MDV6-apa-rtdetr-e.pth (Apache-2.0)
+  Provided by Microsoft AI for Good Lab / PyTorch-Wildlife.
+
+Weights are never redistributed by this repository. Downloads are pinned by SHA256 in
+src/mdv6/registry.py.
+
+--------------------------------------------------------------------------------
+3. Calibration data — LILA WCS Camera Traps
+--------------------------------------------------------------------------------
+Calibration images are not redistributed. src/mdv6/calib/manifest.json records the
+provider path, SHA256, provider and licence for each of 100 individual images, which
+users fetch directly from the LILA public mirrors.
+
+  Dataset: WCS Camera Traps (LILA BC)
+  Licence: CDLA-Permissive-1.0
+  https://lila.science/datasets/wcscameratraps
+
+--------------------------------------------------------------------------------
+4. Reference implementation
+--------------------------------------------------------------------------------
+The research prototype that this pipeline productises lives in a private repository;
+no code from it is copied here. PyTorch-Wildlife (MIT, Microsoft) was consulted as the
+reference for checkpoint loading and model configuration semantics:
+
+  https://github.com/microsoft/CameraTraps

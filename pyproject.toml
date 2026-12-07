@@ -1,0 +1,101 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mdv6"
+version = "0.1.0"
+description = "Reproducible export of MegaDetector v6 models to ONNX and TensorRT"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Max" }]
+keywords = ["megadetector", "onnx", "tensorrt", "quantization", "wildlife", "camera-trap"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# Export + graph surgery + calibration. CPU only.
+onnx = [
+  "numpy>=1.26,<3",
+  "onnx>=1.16,<2",
+  "onnxruntime>=1.18,<2",
+]
+# Torch is only needed to rebuild / re-export the model definition (Stage 2).
+torch = [
+  "torch>=2.4,<3",
+  "numpy>=1.26,<3",
+  "onnx>=1.16,<2",
+]
+dev = [
+  "mypy>=1.11",
+  "pytest>=8.2",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+mdv6 = "mdv6.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/OWNER/megadetector-v6-engine"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mdv6"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = [
+  "E",    # pycodestyle errors
+  "W",    # pycodestyle warnings
+  "F",    # pyflakes
+  "I",    # isort
+  "UP",   # pyupgrade
+  "B",    # bugbear
+  "SIM",  # simplify
+  "RUF",  # ruff-specific
+  "ANN",  # annotations
+  "D",    # pydocstyle
+  "PTH",  # pathlib
+  "T20",  # no print (CLI output goes through cli._emit)
+]
+ignore = [
+  "D203",   # conflicts with D211
+  "D213",   # conflicts with D212
+  "ANN401", # explicitly allow Any where we must (argparse namespace is untyped)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN", "D", "T20"]
+"scripts/**" = ["T20"]
+"src/mdv6/cli.py" = ["T20"]  # the CLI is the one place allowed to print
+"src/mdv6/fetch.py" = ["T20"]  # download progress goes to stderr
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+files = ["src", "tests"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_decorators = false
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-q --strict-markers --strict-config"
