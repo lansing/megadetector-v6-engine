@@ -1,0 +1,26 @@
+# planning docs stay local
+docs/planning/
+
+# python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.uv/
+
+# artifacts: never committed
+*.onnx
+*.engine
+*.pth
+*.pt
+*.pkl
+cache/
+artifacts/
+*.log
+
+# tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
