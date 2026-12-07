@@ -16,7 +16,9 @@ walks the commands.
 
 YOLOv9/v10 are registered as `implemented=False`: they exist in the registry and the CLI
 so the surface is already shaped for them, and they fail with an explanation instead of
-a traceback. No speculative abstraction beyond `ModelSpec` is built for them.
+a traceback. Their intended contracts and the specific blockers (no PyTorch source graph,
+MD5-only pin, different output contract) are recorded in [models.md](models.md). No
+speculative abstraction beyond `ModelSpec` is built for them.
 
 ## 2. Design principles
 
@@ -71,7 +73,10 @@ src/mdv6/
 ├── quant/          scheme, selection, calibration, QDQ, scales, gates, pipeline
 ├── build.py        one-command orchestrator: fetch -> export -> quantize -> engine -> profile
 ├── trt/            trtexec runner, build, profiling, sidecars, layer audits
-├── models/rtdetr/  the RT-DETR rewrite: common layers, backbone, encoder, decoder
+├── models/
+│   ├── rtdetr/     the RT-DETR rewrite: common layers, backbone, encoder, decoder
+│   ├── yolov9/     placeholder build() with the missing-input explanation
+│   └── yolov10/    placeholder build() with the missing-input explanation
 ├── calib/          manifest.json (200 provider paths + SHA256) — no images in git
 └── scales/         committed scale artifacts, derived from that calibration set
 ```

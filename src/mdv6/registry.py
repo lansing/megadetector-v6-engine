@@ -81,7 +81,10 @@ REGISTRY: dict[str, ModelSpec] = {
         size_bytes=51_572_347,
         input_size=640,
         implemented=False,
-        blocked_by="no PyTorch source graph: YOLOv9/v10 ship as exported artifacts only (stage 5)",
+        blocked_by=(
+            "not supported in v1: no PyTorch source graph, no SHA256 pin (MD5 only), "
+            "and a YOLOv9 output contract that is not characterised here; see docs/models.md"
+        ),
     ),
     "yolov10-c": ModelSpec(
         key="yolov10-c",
@@ -93,7 +96,10 @@ REGISTRY: dict[str, ModelSpec] = {
         size_bytes=5_752_051,
         input_size=640,
         implemented=False,
-        blocked_by="no PyTorch source graph: YOLOv9/v10 ship as exported artifacts only (stage 5)",
+        blocked_by=(
+            "not supported in v1: no PyTorch source graph, no SHA256 pin (MD5 only), "
+            "and a YOLOv9 output contract that is not characterised here; see docs/models.md"
+        ),
     ),
 }
 
