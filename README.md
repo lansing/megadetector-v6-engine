@@ -5,9 +5,10 @@ quantization (Conv + backbone `Add`/`MaxPool`, per-tensor, zero-point, `region_i
 placement) and an fp16 path. RT-DETR `-c` and `-e` first; YOLOv9/v10 are registry
 placeholders.
 
-> **Status: stage 1 of 5 — skeleton + checkpoint fetch.**
-> `mdv6 fetch` is implemented and tested. `export`, `quantize`, `fetch-calib`, `engine`,
-> `build`, `inspect` and `verify` are registered in the CLI and fail with a one-line
+> **Status: stage 2 of 5 — model rewrite, ONNX export and graph contract.**
+> `fetch`, `export` and `verify` are implemented. The rewrite reproduces the reference
+> FP32 graphs byte for byte (772 nodes `-c`, 1655 nodes `-e`). `quantize`, `fetch-calib`,
+> `engine`, `build` and `inspect` are registered in the CLI and fail with a one-line
 > "not implemented yet" message and exit code 5.
 
 ## Requirements
@@ -23,6 +24,11 @@ uv sync --extra dev                      # project + lint/test tooling
 uv run mdv6 --help                       # full command surface
 uv run mdv6 fetch --model rtdetr-c       # 322 MB, SHA256-verified, cached
 uv run mdv6 fetch --model rtdetr-c       # no-op: "already cached"
+
+# needs the torch extra; asserts node-name parity with the reference graph
+uv sync --extra torch
+uv run mdv6 export --model rtdetr-c --precision fp32
+
 uv run pytest                            # CPU tests, no network
 ```
 
@@ -45,8 +51,8 @@ Generated artifacts go to `./artifacts` and honour `MDV6_ARTIFACTS_DIR`.
 | command | stage | state |
 |---|---|---|
 | `fetch` | 1 | implemented |
-| `export` | 2 | stub |
-| `verify` | 2 | stub |
+| `export` | 2 | implemented (fp32/fp16, input transforms) |
+| `verify` | 2 | implemented (`--image-dir` required) |
 | `quantize` | 3 | stub |
 | `fetch-calib` | 3 | stub |
 | `engine` | 4 | stub |

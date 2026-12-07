@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from mdv6 import __version__
-from mdv6.errors import ExitCode, Mdv6Error, stage_stub
+from mdv6.errors import ExitCode, Mdv6Error, UsageError, stage_stub
 from mdv6.fetch import fetch_checkpoint
 from mdv6.registry import get_spec, model_keys, require_implemented
 
@@ -28,9 +28,9 @@ exit codes:
   3 verification failed                  4 network failure
   5 registered but not implemented yet
 
-stages (docs/planning/PRODUCTION-PLAN.md):
-  1 fetch (implemented)    2 export / verify        3 quantize / fetch-calib
-  4 engine / build / inspect
+pipeline status:
+  implemented: fetch, export, verify       next: quantize, fetch-calib
+  later: engine, build, inspect
 """
 
 
@@ -112,7 +112,12 @@ def build_parser() -> argparse.ArgumentParser:
     verify = sub.add_parser("verify", help="numeric parity check between model implementations")
     verify.add_argument("--onnx", type=Path, required=True, metavar="PATH")
     verify.add_argument("--engine", type=Path, default=None, metavar="PATH")
+    verify.add_argument("--model", choices=MODEL_CHOICES, default=None)
+    verify.add_argument(
+        "--image-dir", type=Path, default=None, metavar="DIR", help="directory of real images"
+    )
     verify.add_argument("--images", type=int, default=10)
+    verify.add_argument("--confidence", type=float, default=0.25)
     verify.set_defaults(handler=_cmd_verify)
 
     return parser
@@ -146,7 +151,71 @@ def _cmd_fetch_calib(args: argparse.Namespace) -> int:
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
-    raise stage_stub("export", stage=2)
+    import onnx
+
+    from mdv6 import paths
+    from mdv6.export.contract import assert_contract, capture, contract_path, to_json
+    from mdv6.export.torch2onnx import (
+        InputTransform,
+        artifact_name,
+        export_onnx,
+        sha256_file,
+    )
+    from mdv6.models.rtdetr import build_deployed_model
+
+    spec = get_spec(args.model)
+    require_implemented(spec)
+    if spec.family != "rtdetr":
+        raise stage_stub(f"export for the {spec.family} family", stage=5)
+    if args.output != "raw":
+        raise stage_stub("export --output det/v9 (merged after quantization)", stage=3)
+
+    checkpoint = paths.checkpoints_dir() / spec.filename
+    if not checkpoint.exists():
+        raise UsageError(
+            f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {spec.key}' first"
+        )
+
+    transform = InputTransform(
+        uint8=args.input_uint8, nhwc=args.input_nhwc, denorm=args.input_denorm
+    )
+    output = args.out or (
+        paths.ensure_dir(paths.artifacts_root())
+        / artifact_name(spec.key, args.precision, transform)
+    )
+    model = build_deployed_model(spec.key, checkpoint)
+    export_onnx(
+        model,
+        output,
+        precision=args.precision,
+        transform=transform,
+        input_size=spec.input_size,
+    )
+
+    proto = onnx.load(str(output))
+    if args.precision == "fp32" and not transform.enabled:
+        contract = assert_contract(proto, contract_path(spec.key))
+        verdict = f"contract: {contract['node_count']} nodes, matches reference"
+    elif transform.enabled:
+        contract = capture(proto)
+        verdict = (
+            f"contract: {contract['node_count']} nodes "
+            "(input transforms; reference gate applies to the untransformed graph)"
+        )
+    else:
+        contract = capture(proto)
+        verdict = (
+            f"contract: {contract['node_count']} nodes "
+            "(fp16; the reference gate applies to the fp32 graph)"
+        )
+    sidecar = output.with_name(output.stem + ".contract.json")
+    sidecar.write_text(to_json(contract), encoding="utf-8")
+
+    print(f"wrote {output}")
+    print(f"sha256: {sha256_file(output)}")
+    print(verdict)
+    print(f"contract: {sidecar}")
+    return int(ExitCode.OK)
 
 
 def _cmd_quantize(args: argparse.Namespace) -> int:
@@ -166,7 +235,53 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
-    raise stage_stub("verify", stage=2)
+    from mdv6 import paths
+    from mdv6.errors import UsageError
+    from mdv6.models.rtdetr import build_deployed_model
+    from mdv6.parity import format_report, run_parity
+
+    if args.engine is not None:
+        raise stage_stub("ONNX vs engine parity", stage=4)
+    if args.image_dir is None:
+        raise UsageError(
+            "--image-dir is required: pass a directory of real images "
+            "(the committed calibration cache lands in stage 3)"
+        )
+    model_key = args.model or _model_from_filename(args.onnx.name)
+    if model_key is None:
+        raise UsageError(
+            "cannot infer the model from the ONNX filename; pass --model rtdetr-c|rtdetr-e"
+        )
+    spec = get_spec(model_key)
+    require_implemented(spec)
+
+    checkpoint = paths.checkpoints_dir() / spec.filename
+    if not checkpoint.exists():
+        raise UsageError(
+            f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {spec.key}' first"
+        )
+    images = _collect_images(args.image_dir, args.images)
+    model = build_deployed_model(spec.key, checkpoint)
+    report = run_parity(model, args.onnx, images, confidence=args.confidence)
+    print(format_report(report))
+    return int(ExitCode.OK) if report.ok else int(ExitCode.VERIFICATION)
+
+
+def _model_from_filename(name: str) -> str | None:
+    for key in MODEL_CHOICES:
+        if key in name:
+            return key
+    return None
+
+
+def _collect_images(directory: Path, limit: int) -> list[Path]:
+    suffixes = {".jpg", ".jpeg", ".png", ".webp"}
+    if directory.is_file():
+        return [directory]
+    images = sorted(p for p in directory.iterdir() if p.suffix.lower() in suffixes)
+    if not images:
+        raise UsageError(f"no images found in {directory}")
+    return images[:limit]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

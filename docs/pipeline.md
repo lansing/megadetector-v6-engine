@@ -44,8 +44,11 @@ mdv6 export --model rtdetr-c --precision fp32 \
   [--input-uint8] [--input-nhwc] [--input-denorm] [--output raw|det|v9] [-o OUT]
 ```
 
-Builds the rewritten RT-DETR module, loads the checkpoint into it, and traces to ONNX at
-opset 21.
+Builds the rewritten RT-DETR module, loads the checkpoint strictly, fuses the RepVgg
+branches via `deploy()`, and traces to ONNX at opset 21. The result is compared to the
+committed contract: node names, op types, IO names/dtypes/shapes. With torch pinned to
+2.15.0 the `-c` and `-e` files are byte-identical to the reference (`d25ec0cf…` /
+`e36e744c…`), which is stronger than the gate requires.
 
 **Transforms are optional and orthogonal.**
 

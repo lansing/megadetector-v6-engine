@@ -48,12 +48,11 @@ def test_no_command_is_a_usage_error() -> None:
     ("argv", "stage"),
     [
         (["fetch-calib"], 3),
-        (["export", "--model", "rtdetr-c", "--precision", "fp32"], 2),
+        (["export", "--model", "rtdetr-c", "--precision", "fp32", "--output", "det"], 3),
         (["quantize", "--model", "rtdetr-c"], 3),
         (["engine", "--onnx", "x.onnx", "--precision", "int8"], 4),
         (["build", "--model", "rtdetr-c", "--precision", "int8"], 4),
         (["inspect", "--onnx", "x.onnx"], 4),
-        (["verify", "--onnx", "x.onnx"], 2),
     ],
 )
 def test_stubs_fail_with_one_line_message(
@@ -71,6 +70,11 @@ def test_unimplemented_model_fails_clearly(capsys: pytest.CaptureFixture[str]) -
     assert "yolov9-c" in err
     assert "not implemented in this build" in err
     assert "Traceback" not in err
+
+
+def test_verify_without_images_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["verify", "--onnx", "rtdetr-c_fp32_base.onnx"]) == ExitCode.USAGE
+    assert "--image-dir is required" in capsys.readouterr().err
 
 
 def test_unknown_model_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:

@@ -65,20 +65,26 @@ src/mdv6/
 ├── paths.py        cache/artifact resolution (env-overridable, no global state)
 ├── registry.py     ModelSpec registry: pins, sizes, licence, implemented flag
 ├── fetch.py        Zenodo download, SHA256, atomic cache
-├── export/         torch -> ONNX, optional in-graph input/output transforms
+├── export/         torch -> ONNX, contract capture/assert, input transforms
+├── contracts/      committed structural fingerprints of the reference FP32 graphs
+├── parity.py       torch-vs-ONNX numeric and detection-set parity (diagnostic)
 ├── quant/          scheme, node selection, calibration, QDQ, scales, checks
 ├── trt/            trtexec build, profiling, sidecar metadata
-├── models/         the RT-DETR rewrite (stage 2) + model family placeholders
+├── models/rtdetr/  the RT-DETR rewrite: common layers, backbone, encoder, decoder
 ├── calib/          manifest.json only — no images in git
 └── scales/         committed scale tables derived from the calibration set
 ```
 
 ## 5. Artifact contracts
 
-**Base ONNX.** Input `RTDETRimages` `[1,3,640,640]` float32, output `det` `[1,300,6]` as
-`[x1,y1,x2,y2,conf,class_id]` in input-space pixels. The reference FP32 graph has 772
-nodes and SHA256 `d25ec0cf…f810e`. Exact byte equality across torch versions is not
-required; node-name-set and per-node op/IO equality is.
+**Base ONNX.** Input `images` `[1,3,640,640]` float32, outputs `pred_logits`
+`[1,300,3]` and `pred_boxes` `[1,300,4]` (normalized cxcywh). The reference FP32 graphs
+are 772 nodes (`-c`, SHA256 `d25ec0cf…f810e`) and 1655 nodes (`-e`, SHA256
+`e36e744c…6caf`). With torch pinned to 2.15.0 the rewrite reproduces both files **byte
+for byte**; the gate itself requires node-name, op and IO equality, not byte equality,
+because serialisation details may drift with a torch upgrade. The shipped quantized
+graph is a different artifact: input `RTDETRimages`, output `det` `[1,300,6]`, produced
+by merging the output converter *after* quantization.
 
 **Quantized ONNX.** 984 nodes, 61 `QuantizeLinear`, 118 `DequantizeLinear`, opset 21.
 The selected set is 66 nodes; 61 quantizers are emitted. The 5-node delta is explained
@@ -116,7 +122,8 @@ traceback because they are bugs. The codes are part of the interface and are tes
 | layer | content | CI |
 |---|---|---|
 | unit | registry, fetch, paths, CLI parsing, scheme selection, scale round-trip | yes |
-| contract | node-name set / shapes against a committed reference graph | yes |
+| contract | node-name set / shapes vs committed reference (unit tests) | yes |
+| contract | real export vs the committed contract (needs torch + checkpoint) | local only |
 | parity | torch vs ONNX on a few images | yes (CPU) |
 | parity | ONNX vs engine | no — GPU script, run by hand |
 | accuracy | mAP on labelled data | not shipped |

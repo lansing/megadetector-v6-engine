@@ -26,7 +26,7 @@ jobs:
           enable-cache: true
 
       - name: Install project + dev tools
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --extra onnx
 
       - name: Lint
         run: uv run ruff check .
@@ -35,7 +35,7 @@ jobs:
         run: uv run ruff format --check .
 
       - name: Type check
-        run: uv run mypy src tests
+        run: uv run mypy src tests scripts
 
       - name: Tests
         run: uv run pytest

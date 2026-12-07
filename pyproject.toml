@@ -29,15 +29,21 @@ onnx = [
   "onnxruntime>=1.18,<2",
 ]
 # Torch is only needed to rebuild / re-export the model definition (Stage 2).
+# Pinned to the version that produced the reference FP32 graph: ONNX node naming is
+# exporter behaviour, and the contract gate compares node names.
 torch = [
-  "torch>=2.4,<3",
+  "torch==2.15.0",
   "numpy>=1.26,<3",
   "onnx>=1.16,<2",
+  "onnxruntime>=1.18,<2",
+  "pillow>=10,<12",
+  "pyyaml>=6,<7",
 ]
 dev = [
   "mypy>=1.11",
   "pytest>=8.2",
   "ruff>=0.6",
+  "types-pyyaml>=6.0",
 ]
 
 [project.scripts]
@@ -72,6 +78,7 @@ select = [
 ignore = [
   "D203",   # conflicts with D211
   "D213",   # conflicts with D212
+  "D107",   # __init__ is documented by its class docstring
   "ANN401", # explicitly allow Any where we must (argparse namespace is untyped)
 ]
 
@@ -88,12 +95,43 @@ convention = "google"
 python_version = "3.11"
 strict = true
 warn_unreachable = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+# Optional extras: absent in the CPU CI job, present for local export/parity runs.
+module = ["torch", "torch.*", "onnxruntime", "onnxruntime.*", "PIL", "PIL.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# torch's stubs type every nn.Module attribute access as Tensor | Module, so the
+# model internals cannot be strictly typed without casting every submodule call.
+# Their correctness is enforced by the graph contract gate and the parity check, not
+# by the type checker. Everything outside models/rtdetr/ stays strict.
+module = ["mdv6.models.rtdetr.*"]
+disable_error_code = [
+  "no-any-return",
+  "no-untyped-call",
+  "union-attr",
+  "index",
+  "operator",
+  "arg-type",
+  "assignment",
+  "unused-ignore",
+  "attr-defined",
+]
 
 [[tool.mypy.overrides]]
 module = ["tests.*"]
 disallow_untyped_decorators = false
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
 
 [tool.pytest.ini_options]
 minversion = "8.0"
