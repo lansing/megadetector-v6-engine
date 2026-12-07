@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import BinaryIO, TextIO
 
 from mdv6 import paths
+from mdv6.calib import CalibEntry
 from mdv6.errors import DownloadError, VerificationError
 from mdv6.registry import ModelSpec
 
@@ -119,6 +120,7 @@ def download_file(
     timeout: float = 120.0,
     retries: int = 3,
     stream: TextIO = sys.stderr,
+    progress: bool = True,
 ) -> Path:
     """Download ``url`` to ``destination`` atomically, verifying size and SHA256.
 
@@ -130,6 +132,7 @@ def download_file(
         timeout: Per-read socket timeout in seconds.
         retries: Number of attempts for transient network failures.
         stream: Text stream for progress output.
+        progress: Render periodic progress lines (off for the 100 small image fetches).
 
     Returns:
         ``destination``.
@@ -146,7 +149,7 @@ def download_file(
         if part.exists():
             part.unlink()
         try:
-            digest, size = _stream_to_part(url, part, expected_size, timeout, stream)
+            digest, size = _stream_to_part(url, part, expected_size, timeout, stream, progress)
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             last_error = exc
             _report(f"attempt {attempt}/{retries} failed: {exc}", stream)
@@ -176,6 +179,7 @@ def _stream_to_part(
     expected_size: int | None,
     timeout: float,
     stream: TextIO,
+    progress: bool,
 ) -> tuple[str, int]:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     digest = hashlib.sha256()
@@ -191,10 +195,11 @@ def _stream_to_part(
                 digest.update(chunk)
                 size += len(chunk)
                 now = time.monotonic()
-                if now - last_report >= PROGRESS_INTERVAL_S:
+                if progress and now - last_report >= PROGRESS_INTERVAL_S:
                     _progress(size, total, started, stream)
                     last_report = now
-    _progress(size, total, started, stream)
+    if progress:
+        _progress(size, total, started, stream)
     return digest.hexdigest(), size
 
 
@@ -218,6 +223,54 @@ def _progress(size: int, total: int | None, started: float, stream: TextIO) -> N
     else:
         text = f"  {size / 1024 / 1024:7.1f} MiB {rate:5.1f} MiB/s"
     _report(text, stream, end="\r")
+
+
+def fetch_calibration_image(
+    entry: CalibEntry,
+    *,
+    cache_dir: Path | None = None,
+    force: bool = False,
+    stream: TextIO = sys.stderr,
+) -> Path:
+    """Download one calibration image through the mirror fallback, verifying its SHA256.
+
+    Args:
+        entry: Manifest entry with provider path and pinned hash.
+        cache_dir: Cache root override.
+        force: Re-download even on a warm cache.
+        stream: Progress stream.
+
+    Returns:
+        The verified cache path.
+
+    Raises:
+        DownloadError: Every mirror failed.
+        VerificationError: A mirror served bytes that do not match the pinned hash.
+    """
+    directory = paths.ensure_dir(paths.calib_dir(cache_dir))
+    destination = directory / entry.cache_path
+    if destination.exists() and not force:
+        if sha256_file(destination) == entry.sha256:
+            return destination
+        _report(f"cached {entry.lila_path} is corrupt; re-downloading", stream)
+
+    failures: list[str] = []
+    for mirror, url in entry.urls():
+        try:
+            return download_file(
+                url,
+                destination,
+                expected_sha256=entry.sha256,
+                timeout=60.0,
+                retries=1,
+                stream=stream,
+                progress=False,
+            )
+        except DownloadError as exc:
+            failures.append(f"{mirror}: {exc}")
+        except VerificationError as exc:
+            raise VerificationError(f"{entry.lila_path}: {exc}") from exc
+    raise DownloadError(f"all mirrors failed for {entry.lila_path}: " + "; ".join(failures))
 
 
 def _matches(path: Path, spec: ModelSpec) -> bool:

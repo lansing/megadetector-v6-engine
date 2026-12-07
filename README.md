@@ -5,11 +5,12 @@ quantization (Conv + backbone `Add`/`MaxPool`, per-tensor, zero-point, `region_i
 placement) and an fp16 path. RT-DETR `-c` and `-e` first; YOLOv9/v10 are registry
 placeholders.
 
-> **Status: stage 2 of 5 — model rewrite, ONNX export and graph contract.**
-> `fetch`, `export` and `verify` are implemented. The rewrite reproduces the reference
-> FP32 graphs byte for byte (772 nodes `-c`, 1655 nodes `-e`). `quantize`, `fetch-calib`,
-> `engine`, `build` and `inspect` are registered in the CLI and fail with a one-line
-> "not implemented yet" message and exit code 5.
+> **Status: stage 3 of 5 — H_c int8 quantization and committed calibration set.**
+> `fetch`, `export`, `verify`, `fetch-calib` and `quantize` are implemented. The rewrite
+> reproduces the reference FP32 graphs byte for byte (772/1655 nodes); `quantize` produces
+> the published 984/61/118 (`-c`) and 2154/165/301 (`-e`) int8 graphs, with bundled scales
+> derived from a committed 100-image set and recompute equality enforced. `engine`, `build`
+> and `inspect` are registered and fail with a one-line message and exit code 5.
 
 ## Requirements
 
@@ -28,6 +29,9 @@ uv run mdv6 fetch --model rtdetr-c       # no-op: "already cached"
 # needs the torch extra; asserts node-name parity with the reference graph
 uv sync --extra torch
 uv run mdv6 export --model rtdetr-c --precision fp32
+
+uv run mdv6 fetch-calib                  # 100 open calibration images, SHA256-verified
+uv run mdv6 quantize --model rtdetr-c --scheme h_c --scales bundled
 
 uv run pytest                            # CPU tests, no network
 ```
@@ -53,8 +57,8 @@ Generated artifacts go to `./artifacts` and honour `MDV6_ARTIFACTS_DIR`.
 | `fetch` | 1 | implemented |
 | `export` | 2 | implemented (fp32/fp16, input transforms) |
 | `verify` | 2 | implemented (`--image-dir` required) |
-| `quantize` | 3 | stub |
-| `fetch-calib` | 3 | stub |
+| `quantize` | 3 | implemented (bundled / recompute / custom scales) |
+| `fetch-calib` | 3 | implemented |
 | `engine` | 4 | stub |
 | `build` | 4 | stub |
 | `inspect` | 4 | stub |

@@ -1,0 +1,549 @@
+{
+ "activation": {
+  "/model/backbone/MaxPool_output_0": 0.0473007066981999,
+  "/model/backbone/conv1/conv1_1/act/Relu_output_0": 0.11534747927207646,
+  "/model/backbone/conv1/conv1_2/act/Relu_output_0": 0.10680104052926612,
+  "/model/backbone/conv1/conv1_3/act/Relu_output_0": 0.0473007066981999,
+  "/model/backbone/res_layers.0/blocks.0/act/Relu_output_0": 0.0705415395301158,
+  "/model/backbone/res_layers.0/blocks.0/branch2a/act/Relu_output_0": 0.041226890143447034,
+  "/model/backbone/res_layers.0/blocks.0/branch2b/conv/Conv_output_0": 0.06483652460293507,
+  "/model/backbone/res_layers.0/blocks.0/short/conv/Conv_output_0": 0.09093693860872525,
+  "/model/backbone/res_layers.0/blocks.1/act/Relu_output_0": 0.08280410916786494,
+  "/model/backbone/res_layers.0/blocks.1/branch2a/act/Relu_output_0": 0.03638220584298682,
+  "/model/backbone/res_layers.0/blocks.1/branch2b/conv/Conv_output_0": 0.06057744138822781,
+  "/model/backbone/res_layers.1/blocks.0/act/Relu_output_0": 0.0700745770311731,
+  "/model/backbone/res_layers.1/blocks.0/branch2a/act/Relu_output_0": 0.04031281959353469,
+  "/model/backbone/res_layers.1/blocks.0/branch2b/conv/Conv_output_0": 0.04772135216420091,
+  "/model/backbone/res_layers.1/blocks.0/short/conv/conv/Conv_output_0": 0.05882638270460715,
+  "/model/backbone/res_layers.1/blocks.0/short/pool/AveragePool_output_0": 0.03743784446415939,
+  "/model/backbone/res_layers.1/blocks.1/act/Relu_output_0": 0.06962059801957739,
+  "/model/backbone/res_layers.1/blocks.1/branch2a/act/Relu_output_0": 0.029594678578414316,
+  "/model/backbone/res_layers.1/blocks.1/branch2b/conv/Conv_output_0": 0.04602584313219926,
+  "/model/backbone/res_layers.2/blocks.0/act/Relu_output_0": 0.04550649988369679,
+  "/model/backbone/res_layers.2/blocks.0/branch2a/act/Relu_output_0": 0.031134244963878722,
+  "/model/backbone/res_layers.2/blocks.0/branch2b/conv/Conv_output_0": 0.06373607455276128,
+  "/model/backbone/res_layers.2/blocks.0/short/conv/conv/Conv_output_0": 0.036142311696931134,
+  "/model/backbone/res_layers.2/blocks.0/short/pool/AveragePool_output_0": 0.03906280036986343,
+  "/model/backbone/res_layers.2/blocks.1/act/Relu_output_0": 0.06962608727883166,
+  "/model/backbone/res_layers.2/blocks.1/branch2a/act/Relu_output_0": 0.03561553429430864,
+  "/model/backbone/res_layers.2/blocks.1/branch2b/conv/Conv_output_0": 0.06962608727883166,
+  "/model/backbone/res_layers.3/blocks.0/act/Relu_output_0": 0.05030489343357837,
+  "/model/backbone/res_layers.3/blocks.0/branch2a/act/Relu_output_0": 0.029933831823153758,
+  "/model/backbone/res_layers.3/blocks.0/branch2b/conv/Conv_output_0": 0.0443509695098156,
+  "/model/backbone/res_layers.3/blocks.0/short/conv/conv/Conv_output_0": 0.030709394319789616,
+  "/model/backbone/res_layers.3/blocks.0/short/pool/AveragePool_output_0": 0.040466368667722685,
+  "/model/backbone/res_layers.3/blocks.1/act/Relu_output_0": 0.16613928727277621,
+  "/model/backbone/res_layers.3/blocks.1/branch2a/act/Relu_output_0": 0.027655271094615064,
+  "/model/backbone/res_layers.3/blocks.1/branch2b/conv/Conv_output_0": 0.20124340808297705,
+  "/model/encoder/Concat_1_output_0": 0.13023194741076372,
+  "/model/encoder/Concat_2_output_0": 0.10810168709341936,
+  "/model/encoder/Concat_3_output_0": 0.0927789117407611,
+  "/model/encoder/Concat_4_output_0": 0.10384044497031865,
+  "/model/encoder/Reshape_1_output_0": 0.041850442961445,
+  "/model/encoder/fpn_blocks.0/Add_output_0": 0.11304943955789401,
+  "/model/encoder/fpn_blocks.0/bottlenecks/bottlenecks.0/act/Mul_output_0": 0.13663572776974656,
+  "/model/encoder/fpn_blocks.0/bottlenecks/bottlenecks.1/act/Mul_output_0": 0.13741093733179288,
+  "/model/encoder/fpn_blocks.0/conv1/act/Mul_output_0": 0.11405689509834831,
+  "/model/encoder/fpn_blocks.0/conv3/act/Mul_output_0": 0.0656730246356153,
+  "/model/encoder/fpn_blocks.1/Add_output_0": 0.15044200326514057,
+  "/model/encoder/fpn_blocks.1/bottlenecks/bottlenecks.0/act/Mul_output_0": 0.12014699169969935,
+  "/model/encoder/fpn_blocks.1/bottlenecks/bottlenecks.1/act/Mul_output_0": 0.12941519669660434,
+  "/model/encoder/fpn_blocks.1/conv1/act/Mul_output_0": 0.0828040265661525,
+  "/model/encoder/fpn_blocks.1/conv3/act/Mul_output_0": 0.07715206446610098,
+  "/model/encoder/pan_blocks.0/Add_output_0": 0.14431409760722963,
+  "/model/encoder/pan_blocks.0/bottlenecks/bottlenecks.0/act/Mul_output_0": 0.12281383304145392,
+  "/model/encoder/pan_blocks.0/bottlenecks/bottlenecks.1/act/Mul_output_0": 0.1117241025909664,
+  "/model/encoder/pan_blocks.0/conv1/act/Mul_output_0": 0.09694942714661126,
+  "/model/encoder/pan_blocks.0/conv3/act/Mul_output_0": 0.07366961381566806,
+  "/model/encoder/pan_blocks.1/Add_output_0": 0.2668593098798136,
+  "/model/encoder/pan_blocks.1/bottlenecks/bottlenecks.0/act/Mul_output_0": 0.09803184749573235,
+  "/model/encoder/pan_blocks.1/bottlenecks/bottlenecks.1/act/Mul_output_0": 0.09906163553553303,
+  "/model/encoder/pan_blocks.1/conv1/act/Mul_output_0": 0.07862878033495325,
+  "/model/encoder/pan_blocks.1/conv3/act/Mul_output_0": 0.21740964453990066,
+  "images": 0.007874015748031496
+ },
+ "base": {
+  "file": "rtdetr-c_fp32_base.onnx",
+  "sha256": "d25ec0cf20cfd7354a1f138cf5a2d478043a87d1e93384f87285db08be9f810e"
+ },
+ "calibration": {
+  "images": [
+   {
+    "lila_path": "animals/0000/0962.jpg",
+    "sha256": "534117f95a670e83d6d93406661f10718c7ddd0fb5a216249a1371567de79885"
+   },
+   {
+    "lila_path": "animals/0000/0965.jpg",
+    "sha256": "c6fa00c17b91937804538c43152f629d7d096f685b02efaec95980902e078b39"
+   },
+   {
+    "lila_path": "animals/0000/0067.jpg",
+    "sha256": "3131b14f57c167ea7d514772fa4be57f228fcac08de9af1224ee3af59830d3ce"
+   },
+   {
+    "lila_path": "animals/0000/0258.jpg",
+    "sha256": "a5c16ca914840471023c23beeba893d85c99dbe937fb2773bd857bbad2c14c89"
+   },
+   {
+    "lila_path": "animals/0000/0265.jpg",
+    "sha256": "caa9cbc3c6a253b6a12f87d2baad6212e4c96154dfead814eca9d3013cf289c8"
+   },
+   {
+    "lila_path": "animals/0000/0270.jpg",
+    "sha256": "7a3f73020699b56c7d39324d3b4e4e8d82fd845fe2795b6352d25ddaeec1ff87"
+   },
+   {
+    "lila_path": "animals/0002/0744.jpg",
+    "sha256": "946129e5ccd4453063e6ec5c196b81dd973e73a776b9c02ef2694c10a963f09d"
+   },
+   {
+    "lila_path": "animals/0002/0750.jpg",
+    "sha256": "65c73e1a8b610ccad60a9200281fe606bc0bc9186e7de14a005f9baae16c3e9f"
+   },
+   {
+    "lila_path": "animals/0002/0753.jpg",
+    "sha256": "55c0593ecc0a7327fb029ef82130082060bbe0eebaf5d1d006cebb3430e4e81e"
+   },
+   {
+    "lila_path": "animals/0002/0780.jpg",
+    "sha256": "deaa187c751cd610d788afc9aa001f372c2975a6de5f04b279475f008b978365"
+   },
+   {
+    "lila_path": "animals/0002/0783.jpg",
+    "sha256": "1b9577896c853561fe237f70a45211854ba549a364160f2ac26f57c6191a94e5"
+   },
+   {
+    "lila_path": "animals/0002/0786.jpg",
+    "sha256": "0026919160645fb6df64213e0ec12b645d9f85e9da09ea72c17fab0a8e9c2379"
+   },
+   {
+    "lila_path": "animals/0036/0723.jpg",
+    "sha256": "a65dc22ae14d23c13f7582190cb65134c3dee4970c1dc3e1814e4983aa37b9e7"
+   },
+   {
+    "lila_path": "animals/0036/1147.jpg",
+    "sha256": "f6efdd0851a68e1669a45b9c21d68f502febdef392988f15e00ee3d72030bcfa"
+   },
+   {
+    "lila_path": "animals/0035/1901.jpg",
+    "sha256": "a13b5faa010315625be77d55010ea5950d01bb42ba775fcb12899d39b15838e3"
+   },
+   {
+    "lila_path": "animals/0036/1243.jpg",
+    "sha256": "8b75de6be3348454efda6960ca0ade90fd24bf285433919afdff4ef93c88fe54"
+   },
+   {
+    "lila_path": "animals/0036/1249.jpg",
+    "sha256": "eab1d4288bd0507852e092da8ca7dfbcd36ec672249ee7d3e42954786311b3d2"
+   },
+   {
+    "lila_path": "animals/0036/1375.jpg",
+    "sha256": "043865a59d0a4bbf6d70452bbc50e1d5e495eb456c2fb46f02c7908cf20b01ba"
+   },
+   {
+    "lila_path": "animals/0000/0281.jpg",
+    "sha256": "b8abf534f1bd61b58d2026e95d8fa7d278e787e76c60bff9c353cb998e060ec7"
+   },
+   {
+    "lila_path": "animals/0000/0289.jpg",
+    "sha256": "bc5b59808dcca65314bfd29be776929fc7b630849ba11bf5a31b5f5a84522c96"
+   },
+   {
+    "lila_path": "animals/0000/0292.jpg",
+    "sha256": "67b1b87b41b77da1b3a7f8d7fc819e86ea82eadc6e4d57bfeb55e05d3ec6d34a"
+   },
+   {
+    "lila_path": "animals/0000/0645.jpg",
+    "sha256": "7894b0d77ed2a17bf23b2bb9016d94c225dd4ca285f11ea7cceb137f84c57662"
+   },
+   {
+    "lila_path": "animals/0000/0953.jpg",
+    "sha256": "196e43200dd4e8bc097b98a699484730d0016e861321dbfe2ad99056bfc9fb33"
+   },
+   {
+    "lila_path": "animals/0000/0958.jpg",
+    "sha256": "52383ec435811c6802f2db4492630ad3e350b0812a1c58f44ad7dc2b605caab4"
+   },
+   {
+    "lila_path": "animals/0000/0961.jpg",
+    "sha256": "afdcc154b3c775376fa682c9639ec6cdd38c435353f7958def17d063f8629f2c"
+   },
+   {
+    "lila_path": "animals/0000/0487.jpg",
+    "sha256": "f500b05f23b48c9e3cdc01a51cd1079c6e7c14ca6bed578d9df097486f709197"
+   },
+   {
+    "lila_path": "animals/0000/0488.jpg",
+    "sha256": "9b1771417c865fe69fe3689237940a868040951cb45aa6fb980f2949752ffdae"
+   },
+   {
+    "lila_path": "animals/0000/0489.jpg",
+    "sha256": "6d7f1a23f925e127c4aed105709c689f7fcf155192455458d8fafd4cdbb7061c"
+   },
+   {
+    "lila_path": "animals/0000/0490.jpg",
+    "sha256": "38310026868917909f5926c78604d779bad9ebbfd69340af0e625aaea268a4c9"
+   },
+   {
+    "lila_path": "animals/0000/0491.jpg",
+    "sha256": "3a4700f69b5d59091da92af27a0801e3d0bc9c8769849056ec3170f4eb3c75dc"
+   },
+   {
+    "lila_path": "animals/0000/0493.jpg",
+    "sha256": "81068a2c94c325a079c2db6445a9ff4ec1d5b03750a4b404cae0ee7d3ae8c9f3"
+   },
+   {
+    "lila_path": "animals/0000/0494.jpg",
+    "sha256": "0131427da8db5d07a04cbf54976c9adc710cb8c9c3fc2050138f8e3422d477bb"
+   },
+   {
+    "lila_path": "animals/0000/0495.jpg",
+    "sha256": "35ff344390338d69b9859398062d09425b7ebb37b1cd16c382d14f36e13a8ac1"
+   },
+   {
+    "lila_path": "animals/0000/0496.jpg",
+    "sha256": "32a7846edbb2a9e9b16861e0188753ec5054ccd0e04651457ba13709cee956bc"
+   },
+   {
+    "lila_path": "animals/0000/0497.jpg",
+    "sha256": "4f0e734a1e8896787af1d9e6ab83e8ce6c84105b99c9b2fe291391db5538a00b"
+   },
+   {
+    "lila_path": "animals/0000/0963.jpg",
+    "sha256": "d3e34d59d39babb2ad70002f1ee0bc41c5c101d451b85c5b44f905bf8b369142"
+   },
+   {
+    "lila_path": "animals/0000/0964.jpg",
+    "sha256": "e5b03b20ac1b769d536fdc46502245ae5336cd13c9d4451f4ba32865948d5407"
+   },
+   {
+    "lila_path": "animals/0000/0643.jpg",
+    "sha256": "a096da938c04c9f53a3c43a2e487f623215da2d1dbcfe35933a67cea7b93a426"
+   },
+   {
+    "lila_path": "animals/0000/0644.jpg",
+    "sha256": "78e7ca4581563103bcb7a538a077c24f87032e6475afdae5ac47128c4cb3b337"
+   },
+   {
+    "lila_path": "animals/0000/0951.jpg",
+    "sha256": "a0dc36d3dee9a22d06a07e39a3fdb62d12d7274bdc227963e80ee387113485c7"
+   },
+   {
+    "lila_path": "animals/0000/0952.jpg",
+    "sha256": "07ce42b201adae79067087a9fc7c8c784833d51187400fafdcd6a494cb048008"
+   },
+   {
+    "lila_path": "animals/0000/0954.jpg",
+    "sha256": "5e65c4c17cad70f94c83273bd6af6f0276cf5353f6fdde045084f6df98af9806"
+   },
+   {
+    "lila_path": "animals/0000/0955.jpg",
+    "sha256": "dc9966c8695848a3b76403bbb94c1f7a339bf71ad140f082c1067010c7188777"
+   },
+   {
+    "lila_path": "animals/0000/0956.jpg",
+    "sha256": "cc8ae9440e5b4de3eaa2a6e1f862c25ed68ee13fe4cc97386d07366b6265ee5a"
+   },
+   {
+    "lila_path": "animals/0000/0957.jpg",
+    "sha256": "8e52fcb2001754e613e18a6be2319e27b1dae9bb0225fdde0261d4c0b465eab3"
+   },
+   {
+    "lila_path": "animals/0000/0960.jpg",
+    "sha256": "d508a4f6d28af4bff09d692fd1e0e15e6e01ec6fc2f102a9e1589bcc2a64404e"
+   },
+   {
+    "lila_path": "animals/0000/0966.jpg",
+    "sha256": "1067a3648e1877939779debd19a22f0d6d99a0e5d2dc9ebd820049dbe0ba637b"
+   },
+   {
+    "lila_path": "animals/0000/0967.jpg",
+    "sha256": "c0b6148fea744b1d8e110339b724c10f61aeb8586e576a59fc11d4bd51523f07"
+   },
+   {
+    "lila_path": "animals/0000/0118.jpg",
+    "sha256": "8c9d4f2883135cf8bd9d61cf931907a28ef86f2b215a673f1b85d921324ca486"
+   },
+   {
+    "lila_path": "animals/0000/0303.jpg",
+    "sha256": "53534787d4bf400e662fc58255a74e8d480427c1f9efedff01cb736b2cb57fd0"
+   },
+   {
+    "lila_path": "animals/0000/0382.jpg",
+    "sha256": "9a28e6dd40474bc321284c3367f6d69695574c8bab8f38bcf8d10f39b53b30bc"
+   },
+   {
+    "lila_path": "animals/0000/0384.jpg",
+    "sha256": "9eb4ed9580017aec0631b20b9f7aeedd5f863d26ab208c63db6d644337facfca"
+   },
+   {
+    "lila_path": "animals/0000/0385.jpg",
+    "sha256": "76411da0018bffa4702cc313803058ae46afb5fd32ab2afcd216838e13961459"
+   },
+   {
+    "lila_path": "animals/0000/0386.jpg",
+    "sha256": "a93ddbb55e47d93fb9cc5d69c8b87c3ba890ae3a08571d39708a23737abc9bb0"
+   },
+   {
+    "lila_path": "animals/0000/0387.jpg",
+    "sha256": "2336edbfa1f251ad354b3448aaec3337e43be0a19664bde87231a2f3879e439c"
+   },
+   {
+    "lila_path": "animals/0030/0416.jpg",
+    "sha256": "fd45c6ace400a71e406d5171417cceb5442bb1b456be7fda1d911fa532b1a1be"
+   },
+   {
+    "lila_path": "animals/0001/0656.jpg",
+    "sha256": "6ba88e8a4a776d1b420c6034c4a9e21c27e630fd56ac489c31dbd64362a09811"
+   },
+   {
+    "lila_path": "animals/0036/0147.jpg",
+    "sha256": "f8a6827c925da89b6670e4701980161a7ba41af625a62b8bb2469fcfd5322b66"
+   },
+   {
+    "lila_path": "animals/0036/0820.jpg",
+    "sha256": "3225f49af09942ed28c5128d97fd690716a6b3597efdd1600556cafed8512515"
+   },
+   {
+    "lila_path": "animals/0036/1359.jpg",
+    "sha256": "bfadcbc18894702a0fef9f4327480477d238b81f7afa57efa66674e45975c3a2"
+   },
+   {
+    "lila_path": "animals/0036/0428.jpg",
+    "sha256": "d3171d4c52dd2247c7b9a76bc07f947e96be80ca00580c3b33df71769d553605"
+   },
+   {
+    "lila_path": "animals/0036/0427.jpg",
+    "sha256": "8ae89e65ac06fd10f905c9bcf8b5d7f5f9f7653b143d4f86878f27d9c921ad79"
+   },
+   {
+    "lila_path": "animals/0035/1737.jpg",
+    "sha256": "98a950974c7e914b3ed1bd19d18dbec51b4a1618cbfd52b1c12332a1322795a1"
+   },
+   {
+    "lila_path": "animals/0036/0124.jpg",
+    "sha256": "c52c2047386583f463ca5f4b77f6d94f87ff8e54ae1969130553a2e0092177bf"
+   },
+   {
+    "lila_path": "animals/0036/0291.jpg",
+    "sha256": "f91bf78ad006d1a77a5d9a477ca6bd63c1aefda7e25f7a0f3f46d74423e7a426"
+   },
+   {
+    "lila_path": "animals/0035/1994.jpg",
+    "sha256": "cad0d1e5fb6dc0460d5a47533f25e57fc8acfe9f78c42b859056c125ce509ad1"
+   },
+   {
+    "lila_path": "animals/0036/0478.jpg",
+    "sha256": "14c628011733628aa87dc181a947281f43a245b2ab0b306451ceb95d882b3100"
+   },
+   {
+    "lila_path": "animals/0035/1622.jpg",
+    "sha256": "bc8b502ddc9cc4e4981a38a2c7a8d4f0140fc826c0c784703612be7ca538c615"
+   },
+   {
+    "lila_path": "animals/0035/1894.jpg",
+    "sha256": "c41da2d6668f7ed59807a4f4adce8c84fe877f5535c7473e8488ed9ecd91dcdb"
+   },
+   {
+    "lila_path": "animals/0036/0356.jpg",
+    "sha256": "83da9849bcd878dfadbbd22837cf8a131f52e509fc270e4367e9a1e486287f45"
+   },
+   {
+    "lila_path": "animals/0036/0859.jpg",
+    "sha256": "2df3fce384edc5e2b7b3eb7d4a184659e1fadc809faea1f56c0e00bedce4362c"
+   },
+   {
+    "lila_path": "animals/0036/0945.jpg",
+    "sha256": "0e2c623c59c9b7f25cca0de3168363f82a7f8205c369c73116b875f61a9d23ae"
+   },
+   {
+    "lila_path": "animals/0036/0944.jpg",
+    "sha256": "8c00207757468e82c839780b0c9706c1296132a5d1369bce49a81dcda06b59bd"
+   },
+   {
+    "lila_path": "animals/0036/0943.jpg",
+    "sha256": "c1260c83cdbb7afb345a63f74a1c0b39f8fbaf3bfe63107c62bdc1bd7abddf1d"
+   },
+   {
+    "lila_path": "animals/0036/0942.jpg",
+    "sha256": "a4ab4b7ada2613c5da7c1dd1af3240da547c775255bcd97920206dbd5a54e08a"
+   },
+   {
+    "lila_path": "animals/0036/0379.jpg",
+    "sha256": "ebc5b91e26e1fc87e7e77d9086975285aa5ca67bbad2c9ef1e226b5cb0226b7e"
+   },
+   {
+    "lila_path": "animals/0036/0364.jpg",
+    "sha256": "2642352f200f8a359d5f24794d8d74f0ec3453f0406f76af989e96243edbf2a2"
+   },
+   {
+    "lila_path": "animals/0036/0363.jpg",
+    "sha256": "dbd6b9e1e462b498984aac6f8aa0d072876dff851e542ea4231830d8c34be585"
+   },
+   {
+    "lila_path": "animals/0036/0219.jpg",
+    "sha256": "cfadecd617df97b2efd32b1d62ca78bed32f86f41dab1ecdb3fa106c3947461a"
+   },
+   {
+    "lila_path": "animals/0036/0399.jpg",
+    "sha256": "c952b641776108713deb69c121245ddcdb0ea574ec04ee79dfeed7e161fff414"
+   },
+   {
+    "lila_path": "animals/0002/0742.jpg",
+    "sha256": "2836c59d7ac0f7f11080d0d4103d257f66e0bbc9fed7b1ac6bd5468d46804bf2"
+   },
+   {
+    "lila_path": "animals/0002/0810.jpg",
+    "sha256": "7c6975db3b1d4b16944c0888bb8d393d29f594468349fb81f5d0fb1760c41786"
+   },
+   {
+    "lila_path": "animals/0005/0655.jpg",
+    "sha256": "89666b189a674af6d7299d05a0f59be04b5e028918581ef9ea4032cfec4b65cd"
+   },
+   {
+    "lila_path": "animals/0005/0658.jpg",
+    "sha256": "c2e92b747cdf42480976356479bd946107fe243176eb3c6a4c6fd6330f0e804c"
+   },
+   {
+    "lila_path": "animals/0005/0679.jpg",
+    "sha256": "6a4b5aaa57cb15ddc587de64452fd0f5a1a43e6413607d9888b2448aed1eca59"
+   },
+   {
+    "lila_path": "animals/0002/0743.jpg",
+    "sha256": "8731a8442afa2042e2cbeddd926c1654be98c8390d30fedbeba2ba38fb74e8a7"
+   },
+   {
+    "lila_path": "animals/0002/0756.jpg",
+    "sha256": "24ba28c1e1847e3529ee5e0410111e688a9601ad8c256997b828a8903f0cea4d"
+   },
+   {
+    "lila_path": "animals/0002/0759.jpg",
+    "sha256": "4c124737915ca208a2b51d0f897506dfc5e761128bf64a7ec891eb1fee4386d2"
+   },
+   {
+    "lila_path": "animals/0002/0762.jpg",
+    "sha256": "da2ee8789b4c69dd796409c4cbbdce687fec321d96fe9877b39d9d95b2cd099a"
+   },
+   {
+    "lila_path": "animals/0002/0777.jpg",
+    "sha256": "eb43017ce61272b247c2d05e8cc965ce488ea68fb0b9654b39aa1fd6dab64c75"
+   },
+   {
+    "lila_path": "animals/0002/0825.jpg",
+    "sha256": "36c1e463a2744a9b7555d2b24b566efb5815ed23c7f27facab211db839b4852c"
+   },
+   {
+    "lila_path": "animals/0002/1977.jpg",
+    "sha256": "52e40143a70bfbd02c03923a4057fb615358d77a019f6e7cb0f87c6cf0f883a1"
+   },
+   {
+    "lila_path": "animals/0002/1992.jpg",
+    "sha256": "acfcbd26b42a21a37f6c0c56973c156cc654d88fbab52df54809483ba3aa84a8"
+   },
+   {
+    "lila_path": "animals/0003/0010.jpg",
+    "sha256": "396da2de34dacba3306a334d8932eed5e14232d5f3bfbe4bac1c471c28879387"
+   },
+   {
+    "lila_path": "animals/0003/0023.jpg",
+    "sha256": "dbc7652ff8ee9669996873d13eaa180954f053230757a715b008cfb09c245d32"
+   },
+   {
+    "lila_path": "animals/0003/0029.jpg",
+    "sha256": "ff13ad5b7041c6bb9617fc6d438a471b3a49a1e226f033a5497489deafcd9669"
+   },
+   {
+    "lila_path": "animals/0003/0070.jpg",
+    "sha256": "fb2cedd8297b53355f39a909ee998b828bdb6f6806a81572db91f42f4d10d624"
+   },
+   {
+    "lila_path": "animals/0003/0082.jpg",
+    "sha256": "9491229f8d1e153a488a8cd1b5ff083c34b86df36b021a984210b7da7637a0c5"
+   },
+   {
+    "lila_path": "animals/0003/0092.jpg",
+    "sha256": "1a319b46c6e2761a323db7efdbd75ac5b8c5086006ac955a490b7c036e449506"
+   },
+   {
+    "lila_path": "animals/0005/0538.jpg",
+    "sha256": "d92cbb25ef59c1a2913fee5464109a4aae091a36612934b1d00c5ef338290593"
+   }
+  ],
+  "kind": "committed-100"
+ },
+ "format": "mdv6-scales/1",
+ "grid": {
+  "activation": "int8",
+  "activation_layout": "per_tensor",
+  "bits": 8,
+  "calibrator": "max_abs",
+  "weight": "int8",
+  "weight_layout": "per_tensor",
+  "zero_point": 0
+ },
+ "model": "rtdetr-c",
+ "scheme": "h_c",
+ "skipped": {
+  "activation": [],
+  "weight": []
+ },
+ "weight": {
+  "model.encoder.fpn_blocks.0.bottlenecks.0.conv.weight": 0.004525635186142809,
+  "model.encoder.fpn_blocks.0.bottlenecks.1.conv.weight": 0.0023815859490492215,
+  "model.encoder.fpn_blocks.0.bottlenecks.2.conv.weight": 0.0019407058794667401,
+  "model.encoder.fpn_blocks.1.bottlenecks.0.conv.weight": 0.0041367388147068775,
+  "model.encoder.fpn_blocks.1.bottlenecks.1.conv.weight": 0.0029070546307901697,
+  "model.encoder.fpn_blocks.1.bottlenecks.2.conv.weight": 0.0026935315507603443,
+  "model.encoder.pan_blocks.0.bottlenecks.0.conv.weight": 0.0033150158059878612,
+  "model.encoder.pan_blocks.0.bottlenecks.1.conv.weight": 0.002748274193035336,
+  "model.encoder.pan_blocks.0.bottlenecks.2.conv.weight": 0.0028294341301354836,
+  "model.encoder.pan_blocks.1.bottlenecks.0.conv.weight": 0.005257815357268326,
+  "model.encoder.pan_blocks.1.bottlenecks.1.conv.weight": 0.007922189442191536,
+  "model.encoder.pan_blocks.1.bottlenecks.2.conv.weight": 0.01154244697000098,
+  "onnx::Conv_2091": 0.04747589366642509,
+  "onnx::Conv_2094": 0.010151725115738516,
+  "onnx::Conv_2097": 0.005869032360437348,
+  "onnx::Conv_2100": 0.0023176372051239014,
+  "onnx::Conv_2103": 0.007772387012721985,
+  "onnx::Conv_2106": 0.010167039285494587,
+  "onnx::Conv_2109": 0.0031157389400512216,
+  "onnx::Conv_2112": 0.007511612467878447,
+  "onnx::Conv_2115": 0.00220184650008134,
+  "onnx::Conv_2118": 0.006878230984755388,
+  "onnx::Conv_2121": 0.011606284952539158,
+  "onnx::Conv_2124": 0.0030815552069446235,
+  "onnx::Conv_2127": 0.006611083905527911,
+  "onnx::Conv_2130": 0.0012758222855920867,
+  "onnx::Conv_2133": 0.008507490158081055,
+  "onnx::Conv_2136": 0.00896275700546625,
+  "onnx::Conv_2139": 0.002478842894862017,
+  "onnx::Conv_2142": 0.004675154610881655,
+  "onnx::Conv_2145": 0.0010581652479847586,
+  "onnx::Conv_2148": 0.0036926471342251994,
+  "onnx::Conv_2151": 0.013796889875817486,
+  "onnx::Conv_2154": 0.002240880267826591,
+  "onnx::Conv_2157": 0.010199277419743575,
+  "onnx::Conv_2160": 0.009709866028132402,
+  "onnx::Conv_2163": 0.00839014316168357,
+  "onnx::Conv_2166": 0.0008402579999345494,
+  "onnx::Conv_2169": 0.0021725780381931094,
+  "onnx::Conv_2172": 0.001911748112656,
+  "onnx::Conv_2175": 0.0016290344825879795,
+  "onnx::Conv_2178": 0.002239254281276793,
+  "onnx::Conv_2181": 0.0032807541644479347,
+  "onnx::Conv_2184": 0.0014966056337506752,
+  "onnx::Conv_2187": 0.001634372735586692,
+  "onnx::Conv_2190": 0.0029524423944668507,
+  "onnx::Conv_2193": 0.000981892598426248,
+  "onnx::Conv_2196": 0.0018697113502682662,
+  "onnx::Conv_2199": 0.0033717059244321086,
+  "onnx::Conv_2202": 0.0027315381943710205,
+  "onnx::Conv_2205": 0.0011304032614850622,
+  "onnx::Conv_2208": 0.0038535191318181555,
+  "onnx::Conv_2211": 0.0029045850273192396,
+  "onnx::Conv_2214": 0.009045412221292811,
+  "onnx::Conv_2217": 0.002352266799746536,
+  "onnx::Conv_2220": 0.002199261676608108,
+  "onnx::Conv_2223": 0.0025830717068018876
+ }
+}

@@ -10,7 +10,8 @@ Stage numbers refer to `docs/planning/PRODUCTION-PLAN.md` (local-only).
 mdv6 fetch      checkpoint             cache/checkpoints/MDV6-apa-rtdetr-c.pth
 mdv6 export     base ONNX + contract   artifacts/rtdetr-c_fp32_base.onnx
                                        artifacts/rtdetr-c_fp32_contract.json
-mdv6 quantize   int8 ONNX              artifacts/rtdetr-c_h_c_int8.onnx
+mdv6 quantize   int8 ONNX + sidecar    artifacts/rtdetr-c_h_c_int8.onnx
+                                       artifacts/rtdetr-c_h_c_int8.onnx.json
 mdv6 engine     engine + sidecar       artifacts/rtdetr-c_h_c_int8.trt
                                        artifacts/rtdetr-c_h_c_int8.trt.json
 
@@ -89,10 +90,11 @@ from the manifest and must produce a bit-identical table. `--calib-dir` is the c
 path: it prints per-tensor deviation from bundled ranges and marks the eventual engine
 sidecar as non-bundled.
 
-**Graph gate:** 984 nodes, 61 `QuantizeLinear`, 118 `DequantizeLinear`, opset 21,
-int8 activations with zero-point, per-tensor weights, no quantizer under an excluded
-path. 66 nodes are selected and 61 quantizers emitted; the difference is documented in
-`quant/qdq.py` rather than left implicit.
+**Graph gate:** 984 nodes, 61 `QuantizeLinear`, 118 `DequantizeLinear` (`-c`);
+2154 / 165 / 301 (`-e`). Opset 21, int8 activations with zero-point 0, per-tensor weights,
+no quantizer under an excluded path. 66 nodes are selected and 61 quantizers emitted
+because Q/DQ is per tensor edge, shared by consumers — see
+[quantization.md](quantization.md) for the exact identity.
 
 ## 4. `mdv6 engine` — TensorRT build (stage 4)
 
@@ -143,7 +145,8 @@ immutable.
 share per region, Cast/Reformat counts for an engine, and a GPU-name warning when the
 sidecar's GPU does not match the current one.
 
-`verify` is a parity script, not a pipeline stage: torch vs ONNX (and ONNX vs engine when
+`scripts/eval_accuracy.py` scores a merged graph on labelled images with the prototype's
+COCO-style AP50, for the accuracy gate. `verify` is a parity script, not a pipeline stage: torch vs ONNX (and ONNX vs engine when
 `--engine` is given) on N images, reporting max absolute error per output tensor and
 detection-set agreement. The pipeline never blocks on it; a human runs it when changing
 the model rewrite or the quantizer.

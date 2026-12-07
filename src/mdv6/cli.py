@@ -29,8 +29,8 @@ exit codes:
   5 registered but not implemented yet
 
 pipeline status:
-  implemented: fetch, export, verify       next: quantize, fetch-calib
-  later: engine, build, inspect
+  implemented: fetch, export, verify, fetch-calib, quantize
+  next: engine, build, inspect
 """
 
 
@@ -147,7 +147,23 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
 
 
 def _cmd_fetch_calib(args: argparse.Namespace) -> int:
-    raise stage_stub("fetch-calib", stage=3)
+    from mdv6.calib import load_manifest
+    from mdv6.fetch import fetch_calibration_image
+    from mdv6.paths import calib_dir
+
+    entries = load_manifest()
+    root = calib_dir(args.cache_dir)
+    total = 0
+    for index, entry in enumerate(entries, start=1):
+        path = fetch_calibration_image(
+            entry, cache_dir=args.cache_dir, force=args.force, stream=sys.stderr
+        )
+        total += path.stat().st_size
+        print(f"[{index}/{len(entries)}] {entry.lila_path} -> {path}")
+    print(
+        f"calibration set verified: {len(entries)} images, {total / 1024 / 1024:.1f} MiB in {root}"
+    )
+    return int(ExitCode.OK)
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
@@ -219,7 +235,53 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
 
 def _cmd_quantize(args: argparse.Namespace) -> int:
-    raise stage_stub("quantize", stage=3)
+    from mdv6 import paths
+    from mdv6.errors import UsageError
+    from mdv6.export.torch2onnx import artifact_name
+    from mdv6.quant.pipeline import quantize
+    from mdv6.quant.scheme import get_scheme
+
+    spec = get_spec(args.model)
+    require_implemented(spec)
+    if spec.family != "rtdetr":
+        raise stage_stub(f"quantize for the {spec.family} family", stage=5)
+    scheme = get_scheme(args.scheme)
+
+    base_path = paths.artifacts_root() / artifact_name(spec.key, "fp32")
+    if not base_path.exists():
+        raise UsageError(
+            f"base ONNX not found at {base_path}; run "
+            f"'mdv6 export --model {spec.key} --precision fp32' first"
+        )
+    mode = "custom" if args.calib_dir is not None else args.scales
+    output = args.out or (
+        paths.ensure_dir(paths.artifacts_root()) / f"{spec.key}_{scheme.name}_int8.onnx"
+    )
+
+    result = quantize(
+        model_key=spec.key,
+        scheme=scheme,
+        base_path=base_path,
+        output=output,
+        scales=mode,
+        calib_dir=args.calib_dir,
+        progress=lambda line: print(f"  {line}"),
+    )
+    print(f"wrote {result.output}")
+    print(f"structure: {result.nodes} nodes, {result.quantize} Q, {result.dequantize} DQ")
+    print(
+        f"scales: {result.scales_kind}, {result.activation_edges} activation edges, "
+        f"{result.weights} weights"
+    )
+    if result.deviations:
+        print(
+            f"deviation vs bundled: max {result.max_deviation:.2%} over "
+            f"{len(result.deviations)} tensors"
+        )
+        for name, value in result.deviations[:5]:
+            print(f"  {value:8.2%}  {name}")
+    print(f"sidecar: {result.sidecar}")
+    return int(ExitCode.OK)
 
 
 def _cmd_engine(args: argparse.Namespace) -> int:

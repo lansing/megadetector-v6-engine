@@ -47,9 +47,7 @@ def test_no_command_is_a_usage_error() -> None:
 @pytest.mark.parametrize(
     ("argv", "stage"),
     [
-        (["fetch-calib"], 3),
         (["export", "--model", "rtdetr-c", "--precision", "fp32", "--output", "det"], 3),
-        (["quantize", "--model", "rtdetr-c"], 3),
         (["engine", "--onnx", "x.onnx", "--precision", "int8"], 4),
         (["build", "--model", "rtdetr-c", "--precision", "int8"], 4),
         (["inspect", "--onnx", "x.onnx"], 4),

@@ -49,7 +49,7 @@ a traceback. No speculative abstraction beyond `ModelSpec` is built for them.
 |---|---|---|---|---|
 | fetch | `fetch.py` | registry spec | `cache/checkpoints/<file>` | SHA256 + size |
 | export | `export/` | checkpoint | base ONNX, contract | node-name set, shapes, dtypes |
-| quantize | `quant/` | base ONNX + scheme + scales | int8 ONNX | 984 nodes, 61 Q, 118 DQ, no quantizer under an excluded path |
+| quantize | `quant/` | base ONNX + scheme + scales | int8 ONNX + sidecar | 984/61/118 (`-c`), 2154/165/301 (`-e`), no quantizer under an excluded path |
 | engine | `trt/` | int8 ONNX | engine + sidecar | engine loads; sidecar complete |
 | verify | `scripts/parity_check.py` | torch/ONNX/engine | report | max abs error, detection-set agreement |
 
@@ -68,11 +68,11 @@ src/mdv6/
 ├── export/         torch -> ONNX, contract capture/assert, input transforms
 ├── contracts/      committed structural fingerprints of the reference FP32 graphs
 ├── parity.py       torch-vs-ONNX numeric and detection-set parity (diagnostic)
-├── quant/          scheme, node selection, calibration, QDQ, scales, checks
+├── quant/          scheme, selection, calibration, QDQ, scales, gates, pipeline
 ├── trt/            trtexec build, profiling, sidecar metadata
 ├── models/rtdetr/  the RT-DETR rewrite: common layers, backbone, encoder, decoder
-├── calib/          manifest.json only — no images in git
-└── scales/         committed scale tables derived from the calibration set
+├── calib/          manifest.json (100 provider paths + SHA256) — no images in git
+└── scales/         committed scale artifacts, derived from that calibration set
 ```
 
 ## 5. Artifact contracts
@@ -91,7 +91,8 @@ The selected set is 66 nodes; 61 quantizers are emitted. The 5-node delta is exp
 in code (stage 3) — it is a fact of the algorithm, not an accident.
 
 **Scales JSON.** Ranges keyed by ONNX tensor name, int8 activations with zero-point,
-per-tensor weights, `max_abs` rule. Generated only from the committed calibration set.
+per-tensor weights, `max_abs` rule. Generated only from the committed calibration set and
+byte-identical when recomputed; see [quantization.md](quantization.md).
 
 **Engine sidecar.** Written next to every engine: ONNX SHA256, engine SHA256, TensorRT
 version, GPU name, SM count, driver, build flags, build timestamp, workspace size, and
