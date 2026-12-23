@@ -1,19 +1,19 @@
 """Checkpoint -> ONNX export for RT-DETR.
 
-The base export is always float32 and raw-output: input ``images`` (NCHW, 0-1 float),
-outputs ``pred_logits`` and ``pred_boxes``. Precision conversion and any output-format
-merge are separate steps, which is what keeps int8 quantization possible later and what
-the H_c contract was measured on.
+The base export is always canonical: input ``images`` (NCHW, 0-1 float32), outputs
+``pred_logits`` and ``pred_boxes``. Precision conversion and any output-format merge are
+separate steps, which is what keeps int8 quantization possible later and what the H_c
+contract was measured on.
 
-Input transforms (uint8 / NHWC / denormalised) are applied inside the exported wrapper,
-so they are part of the graph that gets quantized — but they sit outside ``model`` and
-are therefore never selected by the quantization scheme.
+Input transforms (uint8 / NHWC / denormalised) are **not** applied here. They live in
+the format stage (``mdv6 format --input-uint8/--input-nhwc``) so that the canonical graph
+stays byte-identical to the committed contract and to the graph the bundled scales were
+derived from.
 """
 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
 from pathlib import Path
 
 import onnx
@@ -28,36 +28,9 @@ OUTPUT_NAMES = ["pred_logits", "pred_boxes"]
 FP16_BLOCK_LIST = ["GatherElements", "TopK", "ArgMax", "Sigmoid"]
 
 
-@dataclass(frozen=True, slots=True)
-class InputTransform:
-    """Optional in-graph input preprocessing.
-
-    Args:
-        uint8: Input dtype is uint8; a Cast to float32 is inserted.
-        nhwc: Input layout is ``[N, H, W, C]``; a Permute to NCHW is inserted.
-        denorm: Input values are 0-255; a division by 255 is inserted.
-    """
-
-    uint8: bool = False
-    nhwc: bool = False
-    denorm: bool = False
-
-    @property
-    def enabled(self) -> bool:
-        """True when at least one transform is requested."""
-        return self.uint8 or self.nhwc or self.denorm
-
-    @property
-    def suffix(self) -> str:
-        """Filename suffix describing the transforms, e.g. ``_uint8_nhwc``."""
-        parts = [name for name in ("uint8", "nhwc", "denorm") if getattr(self, name)]
-        return "".join(f"_{part}" for part in parts)
-
-
-def artifact_name(model_key: str, precision: str, transform: InputTransform | None = None) -> str:
-    """Default artifact filename, e.g. ``rtdetr-c_fp32_base_uint8.onnx``."""
-    transform = transform or InputTransform()
-    return f"{model_key}_{precision}_base{transform.suffix}.onnx"
+def artifact_name(model_key: str, precision: str) -> str:
+    """Default artifact filename, e.g. ``rtdetr-c_fp32_base.onnx``."""
+    return f"{model_key}_{precision}_base.onnx"
 
 
 class ExportWrapper(nn.Module):
@@ -67,21 +40,13 @@ class ExportWrapper(nn.Module):
     ``/model/backbone/...`` prefix that the reference graph and H_c scales use.
     """
 
-    def __init__(self, model: nn.Module, transform: InputTransform) -> None:
+    def __init__(self, model: nn.Module) -> None:
         super().__init__()
         self.model = model
-        self.transform = transform
 
     def forward(self, images: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Apply optional preprocessing, then return ``(pred_logits, pred_boxes)``."""
-        x = images
-        if self.transform.nhwc:
-            x = x.permute(0, 3, 1, 2)
-        if self.transform.uint8:
-            x = x.to(torch.float32)
-        if self.transform.denorm:
-            x = x / 255.0
-        out = self.model(x)
+        """Return ``(pred_logits, pred_boxes)`` for a canonical NCHW float input."""
+        out = self.model(images)
         return out["pred_logits"], out["pred_boxes"]
 
 
@@ -90,7 +55,6 @@ def export_onnx(
     output_path: Path,
     *,
     precision: str = "fp32",
-    transform: InputTransform | None = None,
     input_size: int = 640,
     opset: int = DEFAULT_OPSET,
 ) -> Path:
@@ -100,7 +64,6 @@ def export_onnx(
         model: Deployed, eval-mode RT-DETR (RepVgg branches already fused).
         output_path: Destination ``.onnx`` file.
         precision: ``fp32`` or ``fp16``.
-        transform: Optional in-graph input preprocessing.
         input_size: Square input side length.
         opset: ONNX opset; 21 is what H_c was measured on.
 
@@ -114,17 +77,11 @@ def export_onnx(
     if precision not in {"fp32", "fp16"}:
         raise ValueError(f"unsupported precision {precision!r}; expected fp32 or fp16")
 
-    transform = transform or InputTransform()
     model.eval()
-    wrapper = ExportWrapper(model, transform).eval()
+    wrapper = ExportWrapper(model).eval()
 
     channels = 3
-    if transform.nhwc:
-        dummy = torch.zeros(1, input_size, input_size, channels, dtype=torch.uint8)
-    elif transform.uint8:
-        dummy = torch.zeros(1, channels, input_size, input_size, dtype=torch.uint8)
-    else:
-        dummy = torch.zeros(1, channels, input_size, input_size, dtype=torch.float32)
+    dummy = torch.zeros(1, channels, input_size, input_size, dtype=torch.float32)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     torch.onnx.export(

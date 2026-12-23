@@ -23,6 +23,8 @@ from typing import Any
 
 import numpy as np
 
+from mdv6.errors import UsageError
+
 NUM_CLASSES = 3
 DEFAULT_INPUT_SIZE = 640
 DEFAULT_CONFIDENCE = 0.25
@@ -110,6 +112,48 @@ def preprocess_image(path: Path, input_size: int = DEFAULT_INPUT_SIZE) -> np.nda
         rgb = image.convert("RGB").resize((input_size, input_size), Image.Resampling.BILINEAR)
         array = np.asarray(rgb, dtype=np.float32) / 255.0
     return np.ascontiguousarray(array.transpose(2, 0, 1)[None, ...])
+
+
+def adapt_input(pixels: np.ndarray, meta: Any) -> np.ndarray:
+    """Adapt canonical NCHW 0-1 float pixels to a graph's declared input.
+
+    Graphs formatted with ``--input-uint8``/``--input-nhwc`` accept the frame as an NVR
+    decodes it, so the canonical float tensor is converted back to that contract.
+
+    Args:
+        pixels: ``[1, 3, H, W]`` float32 in 0-1.
+        meta: An ``onnxruntime`` ``NodeArg`` describing the graph input.
+
+    Returns:
+        A contiguous array with the graph's dtype and layout.
+    """
+    shape = list(meta.shape)
+    dtype = str(meta.type)
+    array = pixels
+    if len(shape) == 4 and shape[3] == 3 and shape[1] != 3:
+        array = np.transpose(array, (0, 2, 3, 1))
+    if "uint8" in dtype:
+        array = np.rint(array * 255.0).astype(np.uint8)
+    elif "float16" in dtype:
+        array = array.astype(np.float16)
+    return np.ascontiguousarray(array)
+
+
+def canonical_input(graph_pixels: np.ndarray, meta: Any) -> np.ndarray:
+    """Inverse of :func:`adapt_input`: recover canonical NCHW 0-1 float32 pixels.
+
+    Used so the PyTorch reference sees exactly the input the wrapped graph sees; without
+    it, an 8-bit input would look like a parity failure.
+    """
+    shape = list(meta.shape)
+    array = graph_pixels
+    if len(shape) == 4 and shape[3] == 3 and shape[1] != 3:
+        array = np.transpose(array, (0, 3, 1, 2))
+    if array.dtype == np.uint8:
+        array = array.astype(np.float32) / 255.0
+    else:
+        array = array.astype(np.float32)
+    return np.ascontiguousarray(array)
 
 
 def sigmoid(x: np.ndarray) -> np.ndarray:
@@ -234,17 +278,24 @@ def run_parity(
     import torch
 
     session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
-    input_name = session.get_inputs()[0].name
+    graph_input = session.get_inputs()[0]
+    input_name = graph_input.name
+    if len(session.get_outputs()) != 2:
+        raise UsageError(
+            f"{onnx_path.name} has {len(session.get_outputs())} outputs; parity needs the "
+            "raw two-output graph (pred_logits/pred_boxes), not a det/v9 formatted graph"
+        )
     report = ParityReport(onnx=str(onnx_path), abs_tolerance=atol, rel_tolerance=rtol)
 
     model.eval()
     with torch.no_grad():
         for path in image_paths:
             pixels = preprocess_image(path, input_size)
-            torch_out = model(torch.from_numpy(pixels))
+            graph_pixels = adapt_input(pixels, graph_input)
+            torch_out = model(torch.from_numpy(canonical_input(graph_pixels, graph_input)))
             logits_t = torch_out["pred_logits"].numpy()
             boxes_t = torch_out["pred_boxes"].numpy()
-            logits_o, boxes_o = session.run(None, {input_name: pixels})
+            logits_o, boxes_o = session.run(None, {input_name: graph_pixels})
 
             det_t = postprocess(logits_t, boxes_t, confidence=confidence)
             det_o = postprocess(logits_o, boxes_o, confidence=confidence)

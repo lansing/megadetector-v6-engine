@@ -88,16 +88,18 @@ def run_onnx(onnx_path: Path, images: list[Path], threads: int = 16) -> np.ndarr
     """Run the comparison ONNX graph with ONNX Runtime on the host."""
     import onnxruntime as ort
 
-    from mdv6.parity import preprocess_image
+    from mdv6.parity import adapt_input, preprocess_image
 
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     session = ort.InferenceSession(
         str(onnx_path), sess_options=options, providers=["CPUExecutionProvider"]
     )
+    graph_input = session.get_inputs()[0]
     rows = []
     for path in images:
-        det = session.run(None, {session.get_inputs()[0].name: preprocess_image(path)})[0][0]
+        pixels = preprocess_image(path)
+        det = session.run(None, {graph_input.name: adapt_input(pixels, graph_input)})[0][0]
         rows.append(det)
     return np.stack(rows)
 

@@ -9,11 +9,15 @@ export (raw) -> format v9
 export (raw) -> quantize (raw) -> format det|v9
 export (raw) -> quantize (raw) -> engine   # user supplies own post-processing
 build                                      # fetch -> export -> quantize -> format det -> engine
+
+# input wrapping is orthogonal to the output contract
+format ... --input-uint8 --input-nhwc      # cast + transpose + /255 inside the graph
+format ... --frigate                       # shorthand: the above plus --format v9
 ```
 
 `quantize` no longer merges a converter. It writes `..._h_c_int8_raw.onnx` with the two
 raw outputs; `format` writes `..._h_c_int8_det.onnx` or `..._h_c_int8_v9.onnx` plus a
-`mdv6-format/1` sidecar. `build` inserts `format det` and otherwise still produces the
+`mdv6-format/2` sidecar. `build` inserts `format det` and otherwise still produces the
 shipped engine in one command.
 
 ## `det`
@@ -58,6 +62,29 @@ This matches the legacy
 golden fixture in `tests/fixtures/v9_golden.json` is generated from that module and
 asserted bit-identical by the test suite.
 
+## Input wrapping
+
+The canonical graph takes **float32 NCHW pixels in 0–1**. `--input-uint8` and
+`--input-nhwc` prepend a small float chain so the graph can take the frame exactly as an
+NVR decodes it:
+
+```
+uint8 NHWC pixels -> Cast(float) -> Transpose(NHWC->NCHW) -> Div(255) -> canonical graph
+```
+
+- `uint8` implies the `/255` division; there is no separate denormalise flag.
+- `--input-nhwc` alone accepts float NHWC pixels and only inserts the transpose.
+- The chain is prepended **after** the output converter and **before** the first
+  `QuantizeLinear`, so it is outside the int8 region and the calibrated activation scales
+  (measured on normalised float input) still apply. The nodes are never quantized.
+- `--format raw` applies input wrapping without changing the outputs.
+- `--frigate` is the NVR preset: `--input-uint8 --input-nhwc --format v9`, i.e.
+  `input_dtype: int`, `input_tensor: nhwc` in Frigate.
+
+On the same pixels, a wrapped graph produces **bit-identical** `det`/`v9` output to the
+canonical float NCHW graph (the cast, transpose and division are exact); the test suite
+asserts this on the fp32 and quantized artifacts.
+
 ## Graph family dispatch
 
 `format` identifies the graph **structurally** — input/output names, shapes, dtypes and
@@ -76,11 +103,16 @@ not-implemented message; adding them later changes the adapter registry, not the
 
 ## Gate and isolation
 
-- Exactly one output, named `det` or `v9`, with the documented shape and the graph's dtype.
+- Exactly one output, named `det` or `v9`, with the documented shape and the graph's dtype
+  (or the two raw outputs for `--format raw`).
 - For quantized inputs, Q/DQ counts are unchanged and no quantizer appears under a
   converter node; converters are merged **after** quantization and stay float.
+- The input has the requested dtype and layout (`float32`/`uint8`, NCHW/NHWC) and exactly
+  the expected `Preprocessor*` chain (`Cast`, `Transpose`, `Div`) at the front of the
+  graph; a graph that is already wrapped is rejected.
 - Converter dtype follows the graph: float32 for fp32/QDQ graphs, float16 for fp16-IO
   graphs. (The current `export --precision fp16` keeps float32 IO and fp16 weights, so its
   converter is float32; a true fp16-IO graph gets a float16 converter.)
 - `format` rejects already formatted graphs and graphs missing the raw outputs.
-- Sidecar: input SHA256, family, format, converter dtype/version, output SHA256 and size.
+- Sidecar: input SHA256, family, format, converter dtype/version, wrapped input
+  name/dtype/shape, transform flags, output SHA256 and size.

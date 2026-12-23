@@ -62,10 +62,10 @@ Generated artifacts go to `./artifacts` and honour `MDV6_ARTIFACTS_DIR`.
 | command | stage | state |
 |---|---|---|
 | `fetch` | 1 | implemented |
-| `export` | 2 | implemented (raw fp32/fp16, input transforms) |
+| `export` | 2 | implemented (canonical raw fp32/fp16) |
 | `verify` | 2 | implemented (torch↔ONNX; engine parity via GPU script) |
 | `quantize` | 3 | implemented (raw QDQ; bundled / recompute / custom scales) |
-| `format` | 6 | implemented (`det`, `v9`; family auto-detect) |
+| `format` | 6 | implemented (`det`, `v9`, `raw`; input wrapping; family auto-detect) |
 | `fetch-calib` | 3 | implemented |
 | `engine` | 4 | implemented (int8/fp16, sidecar, optional profile) |
 | `build` | 4 | implemented (fetch → export → quantize → format → engine → profile) |
@@ -125,6 +125,32 @@ uv run mdv6 format --onnx artifacts/rtdetr-c_fp32_base.onnx --format v9
 `det` is the standard `[1,300,6]` detection tensor. `v9` is the YOLOv9-compatible
 `[1,7,300]` layout (`xc,yc,w,h,c0,c1,c2`); non-winning class scores are zero, by design.
 See [docs/formats.md](docs/formats.md).
+
+### 4b. NVR-ready input (uint8 NHWC, preprocessing in the graph)
+
+By default the model takes float32 NCHW pixels in 0–1. `--input-uint8` and
+`--input-nhwc` prepend the cast, transpose and `/255` to the graph, so an NVR can pass the
+decoded frame directly and the work runs on the GPU instead of the host CPU:
+
+```bash
+uv run mdv6 format --onnx artifacts/rtdetr-c_h_c_int8_raw.onnx --frigate
+# -> artifacts/rtdetr-c_h_c_int8_v9_uint8_nhwc.onnx (input uint8 [1,640,640,3])
+```
+
+`--frigate` is shorthand for `--input-uint8 --input-nhwc --format v9`. In Frigate:
+
+```yaml
+model:
+  model_type: yolo-generic
+  width: 640
+  height: 640
+  input_tensor: nhwc
+  input_dtype: int
+  path: /models/rtdetr-c_h_c_int8_v9_uint8_nhwc.onnx
+```
+
+The wrapped graph is bit-identical to the canonical float NCHW graph on the same pixels.
+`--format raw` applies input wrapping without changing the outputs.
 
 ### 5. Custom calibration images (GPU)
 

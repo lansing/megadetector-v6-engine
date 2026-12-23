@@ -23,8 +23,9 @@ import onnx
 from mdv6 import paths
 from mdv6.errors import UsageError
 from mdv6.export.contract import assert_contract, capture, contract_path, to_json
-from mdv6.export.torch2onnx import InputTransform, artifact_name, export_onnx
+from mdv6.export.torch2onnx import artifact_name, export_onnx
 from mdv6.fetch import fetch_checkpoint
+from mdv6.format.input import InputTransform
 from mdv6.format.pipeline import format_graph
 from mdv6.quant.pipeline import quantize
 from mdv6.quant.scheme import H_C
@@ -77,13 +78,7 @@ def _ensure_fp32(
 
     checkpoint = paths.checkpoints_dir() / spec.filename
     model = build_deployed_model(spec.key, checkpoint)
-    export_onnx(
-        model,
-        target,
-        precision="fp32",
-        transform=InputTransform(),
-        input_size=spec.input_size,
-    )
+    export_onnx(model, target, precision="fp32", input_size=spec.input_size)
     proto = onnx.load(str(target))
     contract = assert_contract(proto, contract_path(spec.key))
     sidecar = target.with_name(target.stem + ".contract.json")
@@ -103,13 +98,7 @@ def _ensure_fp16(
     from mdv6.models.rtdetr import build_deployed_model
 
     model = build_deployed_model(spec.key, paths.checkpoints_dir() / spec.filename)
-    export_onnx(
-        model,
-        target,
-        precision="fp16",
-        transform=InputTransform(),
-        input_size=spec.input_size,
-    )
+    export_onnx(model, target, precision="fp16", input_size=spec.input_size)
     proto = onnx.load(str(target))
     sidecar = target.with_name(target.stem + ".contract.json")
     sidecar.write_text(to_json(capture(proto)), encoding="utf-8")
@@ -144,16 +133,43 @@ def _ensure_formatted(
     spec: ModelSpec,
     raw: Path,
     artifacts: Path,
+    format_name: str,
+    transform: InputTransform,
     force: bool,
     progress: Callable[[str], None],
 ) -> tuple[Path, bool]:
-    target = artifacts / f"{spec.key}_{H_C.name}_int8_det.onnx"
+    target = artifacts / f"{spec.key}_{H_C.name}_int8_{format_name}{transform.suffix}.onnx"
     if target.exists() and not force:
-        progress(f"det graph: cached ({target.name})")
+        progress(f"{format_name} graph: cached ({target.name})")
         return target, False
-    progress(f"det graph: formatting {raw.name}")
-    result = format_graph(raw, "det", output=target)
-    progress(f"det graph: {result.nodes} nodes, output det [1,300,6]")
+    progress(f"{format_name} graph: formatting {raw.name}")
+    result = format_graph(raw, format_name, output=target, transform=transform)
+    progress(
+        f"{format_name} graph: {result.nodes} nodes, input {result.input_dtype} "
+        f"{result.input_shape}"
+    )
+    return target, True
+
+
+def _ensure_formatted_fp16(
+    spec: ModelSpec,
+    base: Path,
+    artifacts: Path,
+    format_name: str,
+    transform: InputTransform,
+    force: bool,
+    progress: Callable[[str], None],
+) -> tuple[Path, bool]:
+    target = artifacts / f"{spec.key}_fp16_{format_name}{transform.suffix}.onnx"
+    if target.exists() and not force:
+        progress(f"fp16 {format_name} graph: cached ({target.name})")
+        return target, False
+    progress(f"fp16 {format_name} graph: formatting {base.name}")
+    result = format_graph(base, format_name, output=target, transform=transform)
+    progress(
+        f"fp16 {format_name} graph: {result.nodes} nodes, input {result.input_dtype} "
+        f"{result.input_shape}"
+    )
     return target, True
 
 
@@ -169,6 +185,8 @@ def build_model(
     device: int | None = None,
     profile: bool = True,
     blocks: int = 5,
+    format_name: str = "det",
+    transform: InputTransform | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> BuildResult:
     """Run the pipeline for one model/precision and return what was built.
@@ -184,16 +202,21 @@ def build_model(
         device: CUDA device index.
         profile: Measure latency after the build and store it in the sidecar.
         blocks: Timing blocks when profiling.
+        format_name: ``det`` (default) or ``v9``; input wrapping is orthogonal.
+        transform: Optional in-graph input preprocessing, applied in the format step.
         progress: Optional line reporter.
 
     Returns:
         A :class:`BuildResult`.
     """
     say = _say(progress)
+    transform = transform or InputTransform()
     spec = get_spec(model_key)
     require_implemented(spec)
     if precision not in {"int8", "fp16"}:
         raise UsageError(f"unsupported precision {precision!r}")
+    if format_name not in {"det", "v9"}:
+        raise UsageError(f"unsupported output format {format_name!r}; use det or v9")
 
     steps: list[str] = []
     checkpoint = _ensure_checkpoint(spec, say)
@@ -206,15 +229,28 @@ def build_model(
         raw_path, built = _ensure_quantized(spec, base, artifacts, force, say)
         if built:
             steps.append("quantize")
-        onnx_path, built = _ensure_formatted(spec, raw_path, artifacts, force, say)
+        onnx_path, built = _ensure_formatted(
+            spec, raw_path, artifacts, format_name, transform, force, say
+        )
         if built:
             steps.append("format")
     else:
-        onnx_path, built = _ensure_fp16(spec, artifacts, force, say)
+        base, built = _ensure_fp16(spec, artifacts, force, say)
         if built:
             steps.append("export")
+        if transform.enabled:
+            onnx_path, built = _ensure_formatted_fp16(
+                spec, base, artifacts, format_name, transform, force, say
+            )
+            if built:
+                steps.append("format")
+        else:
+            onnx_path = base
 
-    target = output or artifacts / engine_name(spec.key, precision, H_C.name)
+    suffix = ""
+    if precision == "int8" or transform.enabled:
+        suffix = ("" if format_name == "det" else f"_{format_name}") + transform.suffix
+    target = output or artifacts / engine_name(spec.key, precision, H_C.name, suffix)
     engine = build_engine(
         onnx_path,
         precision=precision,

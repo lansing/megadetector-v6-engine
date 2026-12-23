@@ -178,12 +178,13 @@ def predict(session: object, path: Path, conf: float) -> dict[str, np.ndarray]:
     """Run the graph on one image and return detections in original pixels."""
     from PIL import Image
 
-    from mdv6.parity import preprocess_image
+    from mdv6.parity import adapt_input, preprocess_image
 
     with Image.open(path) as image:
         width, height = image.size
     pixels = preprocess_image(path, INPUT_SIZE)
-    det = session.run(None, {session.get_inputs()[0].name: pixels})[0][0]  # type: ignore[attr-defined]
+    graph_input = session.get_inputs()[0]  # type: ignore[attr-defined]
+    det = session.run(None, {graph_input.name: adapt_input(pixels, graph_input)})[0][0]  # type: ignore[attr-defined]
     keep = det[:, 4] >= conf
     det = det[keep]
     boxes = det[:, :4].copy()
