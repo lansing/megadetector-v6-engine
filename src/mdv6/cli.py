@@ -14,11 +14,15 @@ import argparse
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from mdv6 import __version__
 from mdv6.errors import ExitCode, Mdv6Error, UsageError, stage_stub
 from mdv6.fetch import fetch_checkpoint
 from mdv6.registry import get_spec, model_keys, require_implemented
+
+if TYPE_CHECKING:
+    from mdv6.format.input import InputTransform
 
 MODEL_CHOICES = model_keys()
 SCHEME_CHOICES = ["h_c"]
@@ -58,18 +62,9 @@ def build_parser() -> argparse.ArgumentParser:
     fetch_calib.add_argument("--force", action="store_true", help="re-download even if cached")
     fetch_calib.set_defaults(handler=_cmd_fetch_calib)
 
-    export = sub.add_parser("export", help="export a checkpoint to ONNX")
+    export = sub.add_parser("export", help="export a checkpoint to ONNX (canonical raw graph)")
     _add_model(export)
     export.add_argument("--precision", required=True, choices=["fp32", "fp16"])
-    export.add_argument(
-        "--input-uint8", action="store_true", help="input dtype uint8, cast in graph"
-    )
-    export.add_argument(
-        "--input-nhwc", action="store_true", help="input [1,640,640,3], permute in graph"
-    )
-    export.add_argument(
-        "--input-denorm", action="store_true", help="accept 0-255 float, divide by 255 in graph"
-    )
     export.add_argument("-o", "--out", type=Path, default=None, help="output ONNX path (raw)")
     export.set_defaults(handler=_cmd_export)
 
@@ -86,9 +81,17 @@ def build_parser() -> argparse.ArgumentParser:
     quantize.add_argument("-o", "--out", type=Path, default=None, help="output ONNX path")
     quantize.set_defaults(handler=_cmd_quantize)
 
-    format_parser = sub.add_parser("format", help="convert a raw ONNX graph to det or v9 output")
+    format_parser = sub.add_parser(
+        "format", help="convert a raw ONNX graph to det/v9, or wrap its input"
+    )
     format_parser.add_argument("--onnx", type=Path, required=True, metavar="PATH")
-    format_parser.add_argument("--format", required=True, choices=["det", "v9"])
+    format_parser.add_argument(
+        "--format",
+        choices=["raw", "det", "v9"],
+        default=None,
+        help="output contract; raw only wraps the input (required unless --frigate)",
+    )
+    _add_input_flags(format_parser)
     format_parser.add_argument(
         "--family",
         default="auto",
@@ -110,9 +113,10 @@ def build_parser() -> argparse.ArgumentParser:
     engine.add_argument("-o", "--out", type=Path, default=None, help="output engine path")
     engine.set_defaults(handler=_cmd_engine)
 
-    build = sub.add_parser("build", help="run fetch -> export -> quantize -> engine")
+    build = sub.add_parser("build", help="run fetch -> export -> quantize -> format -> engine")
     _add_model(build)
     build.add_argument("--precision", required=True, choices=["int8", "fp16"])
+    _add_input_flags(build)
     build.add_argument("--force", action="store_true", help="rebuild stages that appear current")
     build.add_argument("--workspace-mib", type=int, default=2048)
     build.add_argument("--device", type=int, default=None, help="CUDA device index")
@@ -155,6 +159,25 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _add_model(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", required=True, choices=MODEL_CHOICES, metavar="MODEL")
+
+
+def _add_input_flags(parser: argparse.ArgumentParser) -> None:
+    """In-graph input preprocessing flags shared by ``format`` and ``build``."""
+    parser.add_argument(
+        "--input-uint8",
+        action="store_true",
+        help="input uint8; cast to float and divide by 255 inside the graph",
+    )
+    parser.add_argument(
+        "--input-nhwc",
+        action="store_true",
+        help="input [1,640,640,3]; transpose to NCHW inside the graph",
+    )
+    parser.add_argument(
+        "--frigate",
+        action="store_true",
+        help="preset: --input-uint8 --input-nhwc with v9 output",
+    )
 
 
 def _add_docker_flag(parser: argparse.ArgumentParser) -> None:
@@ -218,12 +241,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
     from mdv6 import paths
     from mdv6.export.contract import assert_contract, capture, contract_path, to_json
-    from mdv6.export.torch2onnx import (
-        InputTransform,
-        artifact_name,
-        export_onnx,
-        sha256_file,
-    )
+    from mdv6.export.torch2onnx import artifact_name, export_onnx, sha256_file
     from mdv6.models.rtdetr import build_deployed_model
 
     spec = get_spec(args.model)
@@ -237,32 +255,16 @@ def _cmd_export(args: argparse.Namespace) -> int:
             f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {spec.key}' first"
         )
 
-    transform = InputTransform(
-        uint8=args.input_uint8, nhwc=args.input_nhwc, denorm=args.input_denorm
-    )
     output = args.out or (
-        paths.ensure_dir(paths.artifacts_root())
-        / artifact_name(spec.key, args.precision, transform)
+        paths.ensure_dir(paths.artifacts_root()) / artifact_name(spec.key, args.precision)
     )
     model = build_deployed_model(spec.key, checkpoint)
-    export_onnx(
-        model,
-        output,
-        precision=args.precision,
-        transform=transform,
-        input_size=spec.input_size,
-    )
+    export_onnx(model, output, precision=args.precision, input_size=spec.input_size)
 
     proto = onnx.load(str(output))
-    if args.precision == "fp32" and not transform.enabled:
+    if args.precision == "fp32":
         contract = assert_contract(proto, contract_path(spec.key))
         verdict = f"contract: {contract['node_count']} nodes, matches reference"
-    elif transform.enabled:
-        contract = capture(proto)
-        verdict = (
-            f"contract: {contract['node_count']} nodes "
-            "(input transforms; reference gate applies to the untransformed graph)"
-        )
     else:
         contract = capture(proto)
         verdict = (
@@ -332,18 +334,44 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
     return int(ExitCode.OK)
 
 
+def _format_request(
+    args: argparse.Namespace, *, default: str | None = None
+) -> tuple[str, InputTransform]:
+    """Resolve ``--format``/``--frigate``/``--input-*`` into a format and transform."""
+    from mdv6.format.input import InputTransform
+
+    uint8 = bool(args.input_uint8) or bool(args.frigate)
+    nhwc = bool(args.input_nhwc) or bool(args.frigate)
+    format_name = getattr(args, "format", None)
+    if args.frigate:
+        if format_name not in (None, "v9"):
+            raise UsageError("--frigate implies --format v9; drop the explicit --format")
+        format_name = "v9"
+    if format_name is None:
+        if default is None:
+            raise UsageError("--format is required unless --frigate is given")
+        format_name = default
+    transform = InputTransform(uint8=uint8, nhwc=nhwc)
+    if format_name == "raw" and not transform.enabled:
+        raise UsageError("--format raw needs --input-uint8 and/or --input-nhwc")
+    return str(format_name), transform
+
+
 def _cmd_format(args: argparse.Namespace) -> int:
     from mdv6.format.pipeline import format_graph
 
+    format_name, transform = _format_request(args)
     result = format_graph(
         args.onnx,
-        args.format,
+        format_name,
         output=args.out,
         family=args.family,
+        transform=transform,
         progress=lambda line: print(f"  {line}"),
     )
     print(f"wrote {result.output}")
     print(f"family: {result.family}  format: {result.format_name}  dtype: {result.dtype}")
+    print(f"input: {result.input_dtype} {result.input_shape}")
     print(f"structure: {result.nodes} nodes, {result.quantize} Q, {result.dequantize} DQ")
     print(f"sidecar: {result.sidecar}")
     return int(ExitCode.OK)
@@ -391,6 +419,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
     from mdv6.build import build_model
     from mdv6.trt.runtime import DEFAULT_IMAGE
 
+    format_name, transform = _format_request(args, default="det")
     result = build_model(
         args.model,
         precision=args.precision,
@@ -402,6 +431,8 @@ def _cmd_build(args: argparse.Namespace) -> int:
         device=args.device,
         profile=args.profile,
         blocks=args.blocks,
+        format_name=format_name,
+        transform=transform,
         progress=lambda line: print(line),
     )
     print(f"steps: {', '.join(result.steps_built)}")

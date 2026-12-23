@@ -7,6 +7,8 @@ import pytest
 
 from mdv6.parity import (
     Detection,
+    adapt_input,
+    canonical_input,
     iou,
     match_detections,
     postprocess,
@@ -99,3 +101,50 @@ def test_extra_detection_counts_as_unmatched() -> None:
     c = Detection(2, 0.8, (100.0, 100.0, 110.0, 110.0))
     unmatched, matched, _, _ = match_detections([a], [b, c])
     assert (unmatched, matched) == (1, 1)
+
+
+class _NodeArg:
+    """Minimal stand-in for an onnxruntime NodeArg."""
+
+    def __init__(self, shape: list[int], type_: str) -> None:
+        self.shape = shape
+        self.type = type_
+
+
+def test_adapt_input_keeps_canonical_float_nchw() -> None:
+    pixels = np.zeros((1, 3, 640, 640), dtype=np.float32)
+    out = adapt_input(pixels, _NodeArg([1, 3, 640, 640], "tensor(float)"))
+    assert out.shape == (1, 3, 640, 640)
+    assert out.dtype == np.float32
+
+
+def test_adapt_input_transposes_and_casts_to_uint8_nhwc() -> None:
+    pixels = np.full((1, 3, 2, 2), 0.5, dtype=np.float32)
+    out = adapt_input(pixels, _NodeArg([1, 2, 2, 3], "tensor(uint8)"))
+    assert out.shape == (1, 2, 2, 3)
+    assert out.dtype == np.uint8
+    assert (out == 128).all()
+
+
+def test_adapt_input_handles_float16_input() -> None:
+    pixels = np.full((1, 3, 2, 2), 0.25, dtype=np.float32)
+    out = adapt_input(pixels, _NodeArg([1, 3, 2, 2], "tensor(float16)"))
+    assert out.dtype == np.float16
+    assert out.shape == (1, 3, 2, 2)
+
+
+def test_canonical_input_inverts_adapt_input_for_uint8_nhwc() -> None:
+    pixels = np.random.default_rng(5).random((1, 3, 4, 4)).astype(np.float32)
+    meta = _NodeArg([1, 4, 4, 3], "tensor(uint8)")
+    graph_pixels = adapt_input(pixels, meta)
+    recovered = canonical_input(graph_pixels, meta)
+    assert recovered.shape == pixels.shape
+    assert recovered.dtype == np.float32
+    # Round-trip through uint8 is lossy only to 1/255, which is the input contract.
+    assert np.allclose(recovered, pixels, atol=1 / 255)
+
+
+def test_canonical_input_inverts_adapt_input_for_float_nchw() -> None:
+    pixels = np.random.default_rng(6).random((1, 3, 4, 4)).astype(np.float32)
+    meta = _NodeArg([1, 3, 4, 4], "tensor(float)")
+    assert np.array_equal(canonical_input(adapt_input(pixels, meta), meta), pixels)

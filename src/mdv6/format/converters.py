@@ -30,8 +30,10 @@ NUM_QUERIES = 300
 OPSET = 21
 
 FORMATS = ("det", "v9")
+FORMAT_CHOICES = ("raw", "det", "v9")
 OUTPUT_NAMES = {"det": "det", "v9": "v9"}
 OUTPUT_SHAPES = {"det": [1, 300, 6], "v9": [1, 7, 300]}
+RAW_OUTPUTS = {"pred_logits": [1, 300, 3], "pred_boxes": [1, 300, 4]}
 
 
 class YOLOCompatibleOutputConverter(nn.Module):

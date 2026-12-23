@@ -1,15 +1,19 @@
-"""Format stage: raw ONNX -> ``det`` or ``v9`` with a provenance sidecar.
+"""Format stage: raw ONNX -> ``det``/``v9``/``raw`` with a provenance sidecar.
 
 The converter is merged after quantization (never inside the int8 region), and the graph
 family is identified structurally before any conversion. See ``families.py`` for the
 adapter registry.
+
+Input preprocessing (``--input-uint8`` / ``--input-nhwc``) is prepended here, after the
+output converter, so it wraps the finished graph and stays outside the int8 region. See
+``input.py`` for the ordering rules.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,11 +22,12 @@ import onnx
 from mdv6.errors import UsageError, VerificationError
 from mdv6.fetch import sha256_file
 from mdv6.format.check import check_format
-from mdv6.format.converters import dtype_name, looks_formatted
+from mdv6.format.converters import FORMAT_CHOICES, dtype_name, looks_formatted
 from mdv6.format.families import ADAPTERS, identify_family
+from mdv6.format.input import InputTransform, nchw_dims, prepend
 from mdv6.registry import model_keys
 
-FORMAT_VERSION = "mdv6-format/1"
+FORMAT_VERSION = "mdv6-format/2"
 
 
 @dataclass
@@ -37,6 +42,9 @@ class FormatResult:
     nodes: int
     quantize: int
     dequantize: int
+    input_dtype: str
+    input_shape: list[int] = field(default_factory=list)
+    transform: InputTransform = field(default_factory=InputTransform)
 
 
 def infer_model(path: Path) -> str | None:
@@ -47,12 +55,21 @@ def infer_model(path: Path) -> str | None:
     return None
 
 
-def default_output(input_path: Path, format_name: str) -> Path:
-    """Default formatted filename, e.g. ``..._int8_raw.onnx`` -> ``..._int8_det.onnx``."""
+def default_output(
+    input_path: Path, format_name: str, transform: InputTransform | None = None
+) -> Path:
+    """Default formatted filename.
+
+    ``..._int8_raw.onnx`` becomes ``..._int8_det.onnx`` (or ``_v9``); a ``raw`` format
+    keeps ``_raw`` and only appends the input-transform suffix. Examples:
+    ``..._int8_v9_uint8_nhwc.onnx``, ``..._int8_raw_uint8_nhwc.onnx``.
+    """
+    transform = transform or InputTransform()
     stem = input_path.stem
-    if stem.endswith("_raw"):
+    if format_name != "raw" and stem.endswith("_raw"):
         stem = stem[: -len("_raw")]
-    return input_path.with_name(f"{stem}_{format_name}.onnx")
+    suffix = "" if format_name == "raw" else f"_{format_name}"
+    return input_path.with_name(f"{stem}{suffix}{transform.suffix}.onnx")
 
 
 def format_graph(
@@ -61,25 +78,35 @@ def format_graph(
     *,
     output: Path | None = None,
     family: str = "auto",
+    transform: InputTransform | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> FormatResult:
-    """Convert a raw graph to ``det`` or ``v9`` and write ``output`` plus its sidecar.
+    """Convert a raw graph to ``det``/``v9`` (or wrap its input as ``raw``).
 
     Args:
         input_path: Raw fp32/fp16 or raw quantized ONNX graph.
-        format_name: ``det`` or ``v9``.
-        output: Destination; defaults to ``<stem>_<format>.onnx`` (``_raw`` stripped).
+        format_name: ``det``, ``v9`` or ``raw`` (input transforms only).
+        output: Destination; defaults to ``<stem>_<format><transform>.onnx``.
         family: ``auto`` or an explicit supported family.
+        transform: Optional in-graph input preprocessing.
         progress: Optional line reporter.
 
     Returns:
         A :class:`FormatResult`.
 
     Raises:
-        UsageError: Unknown/already-formatted/unsupported graph.
+        UsageError: Unknown/already-formatted/unsupported graph, or a no-op request.
         VerificationError: The formatted graph fails its structural gate.
     """
     say = progress or (lambda _: None)
+    transform = transform or InputTransform()
+    if format_name not in FORMAT_CHOICES:
+        raise UsageError(f"unknown format {format_name!r}; choose one of {FORMAT_CHOICES}")
+    if format_name == "raw" and not transform.enabled:
+        raise UsageError(
+            "format raw would change nothing; pass --input-uint8 and/or --input-nhwc, "
+            "or a det/v9 format"
+        )
     if not input_path.exists():
         raise UsageError(f"ONNX graph not found: {input_path}")
     model = onnx.load(str(input_path))
@@ -91,17 +118,40 @@ def format_graph(
         )
 
     family_name = identify_family(model, family)
-    adapter = ADAPTERS[family_name]
-    if format_name not in adapter.supported_formats:
+    if len(model.graph.input) != 1:
+        raise UsageError(f"expected one graph input, found {len(model.graph.input)}")
+    raw_input = model.graph.input[0]
+    base_dims = nchw_dims(raw_input)
+    elem_type = raw_input.type.tensor_type.elem_type
+    if elem_type == onnx.TensorProto.UINT8:
         raise UsageError(
-            f"{family_name} supports formats {adapter.supported_formats}, not {format_name!r}"
+            f"{input_path.name} already has a uint8 input; the canonical graph to wrap "
+            "is the float32 export from 'mdv6 export' or the raw graph from 'mdv6 quantize'"
         )
-    dtype = dtype_name(model.graph.input[0].type.tensor_type.elem_type)
+    try:
+        dtype = dtype_name(elem_type)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+
     q_before = sum(1 for node in model.graph.node if node.op_type == "QuantizeLinear")
     dq_before = sum(1 for node in model.graph.node if node.op_type == "DequantizeLinear")
-    say(f"family: {family_name}; format: {format_name}; dtype: {dtype}")
+    steps = transform.describe()
+    say(
+        f"family: {family_name}; format: {format_name}; dtype: {dtype}"
+        + (f"; input: {', '.join(steps)}" if steps else "")
+    )
 
-    converted = adapter.convert(model, format_name, dtype)
+    if format_name == "raw":
+        converted = model
+    else:
+        adapter = ADAPTERS[family_name]
+        if format_name not in adapter.supported_formats:
+            raise UsageError(
+                f"{family_name} supports formats {adapter.supported_formats}, not {format_name!r}"
+            )
+        converted = adapter.convert(model, format_name, dtype)
+    converted = prepend(converted, transform, compute_dtype=dtype)
+
     problems = check_format(
         converted,
         format_name=format_name,
@@ -110,11 +160,13 @@ def format_graph(
         quantized=q_before > 0,
         q_before=q_before,
         dq_before=dq_before,
+        transform=transform,
+        base_dims=base_dims,
     )
     if problems:
         raise VerificationError("format gate failed:\n  " + "\n  ".join(problems))
 
-    target = output or default_output(input_path, format_name)
+    target = output or default_output(input_path, format_name, transform)
     if target.resolve() == input_path.resolve():
         raise UsageError("output path must differ from the input graph")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -123,6 +175,9 @@ def format_graph(
     nodes = len(converted.graph.node)
     q = sum(1 for node in converted.graph.node if node.op_type == "QuantizeLinear")
     dq = sum(1 for node in converted.graph.node if node.op_type == "DequantizeLinear")
+    graph_input = converted.graph.input[0]
+    input_shape = [dim.dim_value for dim in graph_input.type.tensor_type.shape.dim]
+    input_dtype = transform.input_dtype(dtype)
     sidecar = target.with_name(target.name + ".json")
     payload = {
         "format": FORMAT_VERSION,
@@ -130,6 +185,17 @@ def format_graph(
         "output_format": format_name,
         "dtype": dtype,
         "input": {"file": input_path.name, "sha256": sha256_file(input_path)},
+        "graph_input": {
+            "name": graph_input.name,
+            "dtype": input_dtype,
+            "shape": input_shape,
+        },
+        "input_transform": {
+            "uint8": transform.uint8,
+            "nhwc": transform.nhwc,
+            "normalise": transform.normalise,
+            "steps": steps,
+        },
         "output": {
             "file": target.name,
             "sha256": sha256_file(target),
@@ -137,7 +203,7 @@ def format_graph(
         },
         "counts": {"nodes": nodes, "quantize": q, "dequantize": dq},
         "converter": {
-            "name": "OutputConverter" if format_name == "det" else "OutputConverter+OutputV9",
+            "name": _converter_name(format_name),
             "version": FORMAT_VERSION,
             "dtype": dtype,
         },
@@ -154,4 +220,15 @@ def format_graph(
         nodes=nodes,
         quantize=q,
         dequantize=dq,
+        input_dtype=input_dtype,
+        input_shape=input_shape,
+        transform=transform,
     )
+
+
+def _converter_name(format_name: str) -> str:
+    if format_name == "det":
+        return "OutputConverter"
+    if format_name == "v9":
+        return "OutputConverter+OutputV9"
+    return "none"

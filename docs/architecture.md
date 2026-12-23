@@ -52,7 +52,7 @@ speculative abstraction beyond `ModelSpec` is built for them.
 | fetch | `fetch.py` | registry spec | `cache/checkpoints/<file>` | SHA256 + size |
 | export | `export/` | checkpoint | raw ONNX, contract | node-name set, shapes, dtypes |
 | quantize | `quant/` | raw ONNX + scheme + scales | raw QDQ ONNX + sidecar | 951/61/118 (`-c`), 2121/165/301 (`-e`), raw two-output IO, no quantizer under an excluded path |
-| format | `format/` | raw ONNX (fp32/fp16/QDQ) | `det` or `v9` ONNX + sidecar | single output, family-identified, Q/DQ preserved, converters unquantized |
+| format | `format/` | raw ONNX (fp32/fp16/QDQ) | `det`/`v9`/`raw` ONNX + sidecar | single output, family-identified, Q/DQ preserved, converters and input preprocessor unquantized |
 | engine | `trt/` | formatted or raw ONNX | engine + sidecar + layer table + log | engine loads; sidecar hashes match; 100 % int8-input convolutions |
 | verify | `scripts/parity_check.py` | torch/ONNX/engine | report | max abs error, detection-set agreement |
 
@@ -68,8 +68,8 @@ src/mdv6/
 ├── paths.py        cache/artifact resolution (env-overridable, no global state)
 ├── registry.py     ModelSpec registry: pins, sizes, licence, implemented flag
 ├── fetch.py        Zenodo download, SHA256, atomic cache
-├── export/         torch -> ONNX, contract capture/assert, input transforms
-├── format/         det/v9 converters, family adapters, format gate, sidecar
+├── export/         torch -> ONNX (canonical raw graph), contract capture/assert
+├── format/         det/v9 converters, input preprocessor, family adapters, gate, sidecar
 ├── contracts/      committed structural fingerprints of the reference FP32 graphs
 ├── parity.py       torch-vs-ONNX numeric and detection-set parity (diagnostic)
 ├── quant/          scheme, selection, calibration, QDQ, scales, gates, pipeline
@@ -101,9 +101,13 @@ explained in `quant/qdq.py`.
 
 **Formatted ONNX.** One output: `det` `[1,300,6]` (984/2154 nodes) or `v9` `[1,7,300]`
 (1030/2200 nodes). Q/DQ counts are identical to the raw graph; converter nodes are float
-and sit after the quantized region. A `mdv6-format/1` sidecar records input hash, family,
-format, converter version and output hash. `det` is numerically pinned to the pre-format
-reference outputs; `v9` is pinned to a legacy-converter golden fixture.
+and sit after the quantized region. Optional input wrapping (`--input-uint8`,
+`--input-nhwc`) prepends a float `Cast`/`Transpose`/`Div` chain before the first
+quantizer, so an NVR can pass raw uint8 NHWC frames and the preprocessing runs on the
+GPU; it is bit-identical to the canonical float NCHW path. A `mdv6-format/2` sidecar
+records input hash, family, format, converter version, the wrapped input contract and
+output hash. `det` is numerically pinned to the pre-format reference outputs; `v9` is
+pinned to a legacy-converter golden fixture.
 
 **Scales JSON.** Ranges keyed by ONNX tensor name, int8 activations with zero-point,
 per-tensor weights, `max_abs` rule. Generated only from the committed calibration set and
@@ -147,7 +151,7 @@ traceback because they are bugs. The codes are part of the interface and are tes
 | parity | torch vs ONNX on a few images | yes (CPU) |
 | parity / accuracy | ONNX vs engine, engine AP50 | no — GPU scripts, run by hand |
 | build | real engine + sidecar + 5-block profile | no — needs GPU + Docker |
-| format | det parity vs frozen reference, v9 vs legacy golden, Q/DQ preservation | local artifact tests skipped in CI |
+| format | det parity vs frozen reference, v9 vs legacy golden, Q/DQ preservation, uint8 NHWC vs float NCHW equivalence | local artifact tests skipped in CI |
 | accuracy | mAP on labelled data | not shipped |
 
 Parity is deliberately a script, not a pipeline stage: the pipeline never blocks on it,

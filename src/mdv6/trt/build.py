@@ -50,14 +50,15 @@ class EngineBuild:
     wall_seconds: float
 
 
-def engine_name(model_key: str, precision: str, scheme: str = "h_c") -> str:
+def engine_name(model_key: str, precision: str, scheme: str = "h_c", suffix: str = "") -> str:
     """Default engine filename, e.g. ``rtdetr-c_h_c_int8.trt``.
 
-    fp16 has no scheme suffix: the float graph is scheme-independent.
+    fp16 has no scheme suffix: the float graph is scheme-independent. ``suffix``
+    describes an output format / input transform, e.g. ``_v9_uint8_nhwc``.
     """
     if precision == "int8":
-        return f"{model_key}_{scheme}_int8.trt"
-    return f"{model_key}_{precision}.trt"
+        return f"{model_key}_{scheme}_int8{suffix}.trt"
+    return f"{model_key}_{precision}{suffix}.trt"
 
 
 def infer_model(onnx_path: Path) -> str | None:

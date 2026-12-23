@@ -45,8 +45,7 @@ mdv6 fetch --model rtdetr-c [--force] [--cache-dir DIR]
 ## 2. `mdv6 export` — checkpoint to ONNX (stage 2)
 
 ```bash
-mdv6 export --model rtdetr-c --precision fp32 \
-  [--input-uint8] [--input-nhwc] [--input-denorm] [--output raw|det|v9] [-o OUT]
+mdv6 export --model rtdetr-c --precision fp32 [-o OUT]
 ```
 
 Builds the rewritten RT-DETR module, loads the checkpoint strictly, fuses the RepVgg
@@ -55,19 +54,11 @@ committed contract: node names, op types, IO names/dtypes/shapes. With torch pin
 2.15.0 the `-c` and `-e` files are byte-identical to the reference (`d25ec0cf…` /
 `e36e744c…`), which is stronger than the gate requires.
 
-**Transforms are optional and orthogonal.**
-
-| flag | effect | where |
-|---|---|---|
-| `--input-uint8` | input `uint8`, cast to float in graph | before the stem conv |
-| `--input-nhwc` | input `[1,640,640,3]`, permute in graph | before the stem conv |
-| `--input-denorm` | input 0–255 float, `/255` in graph | before the stem conv |
-
-`export` is **raw-only**: `pred_logits` and `pred_boxes`. Output formats are a separate
-stage (`mdv6 format`); `--output det|v9` is no longer part of `export`. Input transforms
-are part of the graph that gets quantized but are never selected (the scheme only selects
-Conv/Add/MaxPool). Gate: with every input transform enabled, detections must be identical
-to the untransformed graph.
+`export` is **raw-only and canonical**: input `images` is float32 NCHW 0–1, outputs are
+`pred_logits`/`pred_boxes`. Output formats and input transforms are both separate stages
+(`mdv6 format`). Keeping export canonical is what makes the committed contract, the
+bundled H_c scales (keyed to the base graph's SHA256) and the calibration runs valid for
+every artifact variant.
 
 **Contract gate.** The export writes a contract file (node-name set, op types, IO names
 and shapes) and compares it to the committed reference (`772` nodes, SHA256
@@ -104,23 +95,53 @@ int8 activations with zero-point 0, per-tensor weights, no quantizer under an ex
 path. 66 nodes are selected and 61 quantizers emitted because Q/DQ is per tensor edge,
 shared by consumers — see [quantization.md](quantization.md) for the exact identity.
 
-## 4. `mdv6 format` — `det` or `v9` (stage 6)
+## 4. `mdv6 format` — output contract and input wrapping (stage 6)
 
 ```bash
 mdv6 format --onnx artifacts/rtdetr-c_h_c_int8_raw.onnx --format det \
+  [--input-uint8] [--input-nhwc] \
   [--family auto|rtdetr|yolov9|yolov10] [-o OUT]
+
+# NVR preset: v9 output, raw uint8 NHWC frames as input
+mdv6 format --onnx artifacts/rtdetr-c_h_c_int8_raw.onnx --frigate
 ```
 
 Accepts raw fp32/fp16 graphs and raw quantized graphs; rejects already formatted
 single-output graphs. The family is identified from the IO signature (never the filename)
 and dispatched through an adapter. `det` is `[1,300,6]`; `v9` is the YOLOv9-compatible
 `[1,7,300]` layout with zero non-winning class scores. Converter nodes are merged after
-Q/DQ and stay float. Output names are `det`/`v9`; default filenames strip `_raw` and add
-`_det`/`_v9`. A `mdv6-format/1` sidecar records input hash, family, format, dtype and
-output hash. See [formats.md](formats.md).
+Q/DQ and stay float.
+
+**Input transforms are optional and applied last.**
+
+| flag | effect | where |
+|---|---|---|
+| `--input-uint8` | input `uint8`; cast to float and `/255` in graph | before the first Q/DQ |
+| `--input-nhwc` | input `[1,640,640,3]`; transpose to NCHW in graph | before the first Q/DQ |
+| `--frigate` | preset: `--input-uint8 --input-nhwc --format v9` | — |
+
+`uint8` implies the `/255` division: decoded frames are 0–255 and a model expecting 0–1
+would otherwise see values 255× too large. The three nodes (`Cast`, `Transpose`, `Div`)
+are prepended to the finished graph, so they sit outside the int8 region and before the
+first `QuantizeLinear` — the calibrated activation scales still describe normalised float
+input. This is the point of the feature: an NVR can hand over the decoded frame
+(`input_dtype: int`, `input_tensor: nhwc`) and the cast, transpose and scale run on the
+GPU instead of the host CPU.
+
+`--format raw` wraps the input without changing the outputs; it is only meaningful with
+at least one input transform.
+
+Output names are `det`/`v9`; default filenames strip `_raw` and add the format and
+transform suffixes, e.g. `..._h_c_int8_v9_uint8_nhwc.onnx` or
+`..._h_c_int8_raw_uint8.onnx`. A `mdv6-format/2` sidecar records input hash, family,
+format, converter dtype, the wrapped graph input (name/dtype/shape) and output hash. See
+[formats.md](formats.md).
 
 **Format gate:** one output with the right name/shape/dtype; Q/DQ counts unchanged; no
-quantizer under converter names. Quantized counts: `det` 984/2154, `v9` 1030/2200.
+quantizer under converter names; the input has the requested dtype/layout and exactly the
+expected preprocessor chain at the front of the graph. Quantized counts: `det` 984/2154,
+`v9` 1030/2200, plus 0–3 preprocessor nodes. Gate: a uint8 NHWC graph produces bit-identical
+`det`/`v9` to the canonical float NCHW graph on the same pixels.
 
 ## 5. `mdv6 engine` — TensorRT build (stage 4)
 

@@ -84,26 +84,50 @@ def run_engine(
         return np.asarray(data["det"], dtype=np.float32)
 
 
+def require_det_output(session: object) -> None:
+    """Require exactly one float32 ``[1, 300, 6]`` det output (see eval_accuracy)."""
+    outputs = session.get_outputs()  # type: ignore[attr-defined]
+    if len(outputs) != 1:
+        raise SystemExit(
+            f"expected exactly one det output, got {len(outputs)}: "
+            f"{[(o.name, o.shape) for o in outputs]}; use a det-formatted graph"
+        )
+    output = outputs[0]
+    if list(output.shape) != [1, 300, 6] or output.type != "tensor(float)":
+        raise SystemExit(
+            f"expected det output float32 [1, 300, 6], got {output.type} {output.shape}; "
+            "use a det-formatted graph"
+        )
+
+
 def run_onnx(onnx_path: Path, images: list[Path], threads: int = 16) -> np.ndarray:
     """Run the comparison ONNX graph with ONNX Runtime on the host."""
     import onnxruntime as ort
 
-    from mdv6.parity import preprocess_image
+    from mdv6.parity import adapt_input, preprocess_image
 
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     session = ort.InferenceSession(
         str(onnx_path), sess_options=options, providers=["CPUExecutionProvider"]
     )
+    require_det_output(session)
+    graph_input = session.get_inputs()[0]
     rows = []
     for path in images:
-        det = session.run(None, {session.get_inputs()[0].name: preprocess_image(path)})[0][0]
+        pixels = preprocess_image(path)
+        det = session.run(None, {graph_input.name: adapt_input(pixels, graph_input)})[0][0]
         rows.append(det)
     return np.stack(rows)
 
 
 def predictions_from_det(det: np.ndarray, path: Path, conf: float) -> dict[str, np.ndarray]:
     """Convert one ``[300,6]`` det row set to original-pixel boxes."""
+    if det.ndim != 2 or det.shape[1] != 6:
+        raise SystemExit(
+            f"expected det rows of shape [N, 6], got {det.shape}; "
+            "use a det-formatted graph (v9 [1,7,300] is not decoded here)"
+        )
     from PIL import Image
 
     with Image.open(path) as image:
