@@ -40,7 +40,7 @@ def export_yolov10_c(
         )
     from mdv6_yolov10.exporter import export_yolov10_c as _export
 
-    return _export(
+    result: Path = _export(
         checkpoint,
         output,
         side=side,
@@ -50,3 +50,4 @@ def export_yolov10_c(
         simplify=simplify,
         max_det=max_det,
     )
+    return result

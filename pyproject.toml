@@ -109,6 +109,12 @@ module = ["torch", "torch.*", "onnxruntime", "onnxruntime.*", "PIL", "PIL.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+# The separate AGPL-3.0 mdv6-yolov10 distribution (yolov10/); typed by its own
+# CI job, and lazily imported here only after checkpoint/CLI validation.
+module = ["mdv6_yolov10", "mdv6_yolov10.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 # torch's stubs type every nn.Module attribute access as Tensor | Module, so the
 # model internals cannot be strictly typed without casting every submodule call.
 # Their correctness is enforced by the graph contract gate and the parity check, not
