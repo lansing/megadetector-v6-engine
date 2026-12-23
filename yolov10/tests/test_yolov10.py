@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -9,17 +10,29 @@ from pathlib import Path
 import numpy as np
 import onnx
 import pytest
-from onnx import TensorProto, helper, numpy_helper
-
+from mdv6 import paths
 from mdv6.cli import build_parser
 from mdv6.errors import UsageError, VerificationError
 from mdv6.registry import get_spec
-from mdv6_yolov10.exporter import yolov10_artifact_name
+from onnx import TensorProto, helper, numpy_helper
+
+from mdv6_yolov10.exporter import export_yolov10_c, yolov10_artifact_name
 from mdv6_yolov10.merge import merge_onnx_models
 from mdv6_yolov10.preprocess import InputPreprocessingWrapper
 from mdv6_yolov10.validate import validate_yolov10_graph
 
 SIDE = 320
+
+
+def _cached_checkpoint() -> Path:
+    return paths.checkpoints_dir() / "MDV6-yolov10-c.pt"
+
+
+def _needs_checkpoint() -> pytest.MarkDecorator:
+    return pytest.mark.skipif(
+        not _cached_checkpoint().is_file(),
+        reason="verified yolov10-c checkpoint not in the mdv6 cache",
+    )
 
 
 def _tiny_graph(side: int = SIDE, *, dtype: int = TensorProto.UINT8) -> onnx.ModelProto:
@@ -176,18 +189,19 @@ def test_merge_preserves_prefixes(tmp_path: Path) -> None:
     assert merged.graph.input[0].name.startswith("Preprocessor")
 
 
-@pytest.mark.skipif(
-    not Path.home().joinpath(".cache/mdv6/checkpoints/MDV6-yolov10-c.pt").is_file(),
-    reason="verified yolov10-c checkpoint not in the mdv6 cache",
-)
+@_needs_checkpoint()
 def test_end_to_end_export_320(tmp_path: Path) -> None:
     """Real export, only when the checkpoint and AGPL extra are present."""
     pytest.importorskip("ultralytics")
-    from mdv6 import paths
-    from mdv6_yolov10 import export_yolov10_c
-
+    spec = get_spec("yolov10-c")
     output = tmp_path / "yolov10-c_fp32_320_denorm_nhwc_uint8input.onnx"
-    export_yolov10_c(paths.checkpoints_dir() / "MDV6-yolov10-c.pt", output, side=320)
+    export_yolov10_c(
+        _cached_checkpoint(),
+        output,
+        side=320,
+        expected_sha256=spec.sha256,
+        expected_size=spec.size_bytes,
+    )
     model = onnx.load(str(output), load_external_data=False)
     summary = validate_yolov10_graph(model, side=320)
     assert summary["node_count"] == 312
@@ -196,3 +210,136 @@ def test_end_to_end_export_320(tmp_path: Path) -> None:
     assert meta["mdv6.checkpoint.sha256"].startswith("21ee78a2")
     assert meta["mdv6.max_det"] == "300"
     assert meta["names"] == "{0: 'animal', 1: 'person', 2: 'vehicle'}"
+    assert (tmp_path / (output.stem + ".contract.json")).is_file()
+
+
+def _stub_ultralytics(monkeypatch: pytest.MonkeyPatch, calls: list[object]) -> None:
+    """Install a fake ultralytics module whose YOLO records construction."""
+    import types
+
+    fake = types.ModuleType("ultralytics")
+
+    class _FakeYOLO:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            calls.append(args)
+
+    fake.YOLO = _FakeYOLO  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ultralytics", fake)
+
+
+def test_unverified_checkpoint_never_reaches_the_loader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[object] = []
+    _stub_ultralytics(monkeypatch, calls)
+    spec = get_spec("yolov10-c")
+    bad = tmp_path / "MDV6-yolov10-c.pt"
+    bad.write_bytes(b"x" * spec.size_bytes)  # right size, wrong bytes
+    with pytest.raises(VerificationError, match="sha256"):
+        export_yolov10_c(
+            bad,
+            tmp_path / "out.onnx",
+            side=320,
+            expected_sha256=spec.sha256,
+            expected_size=spec.size_bytes,
+        )
+    assert calls == []
+    assert not (tmp_path / "out.onnx").exists()
+
+
+def test_truncated_checkpoint_is_rejected_before_loading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[object] = []
+    _stub_ultralytics(monkeypatch, calls)
+    spec = get_spec("yolov10-c")
+    bad = tmp_path / "MDV6-yolov10-c.pt"
+    bad.write_bytes(b"ab")
+    with pytest.raises(VerificationError, match="size"):
+        export_yolov10_c(
+            bad,
+            tmp_path / "out.onnx",
+            side=320,
+            expected_sha256=spec.sha256,
+            expected_size=spec.size_bytes,
+        )
+    assert calls == []
+
+
+@_needs_checkpoint()
+def test_failed_validation_preserves_existing_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A validator failure must not replace a good ONNX/sidecar pair."""
+    pytest.importorskip("ultralytics")
+    import mdv6_yolov10.validate as validate_module
+
+    spec = get_spec("yolov10-c")
+    output = tmp_path / "yolov10-c_fp32_320_denorm_nhwc_uint8input.onnx"
+    output.write_bytes(b"previous good onnx")
+    sidecar = output.with_name(output.stem + ".contract.json")
+    sidecar.write_text('{"previous": true}', encoding="utf-8")
+
+    def _boom(*args: object, **kwargs: object) -> object:
+        raise VerificationError("injected validation failure")
+
+    monkeypatch.setattr(validate_module, "validate_yolov10_graph", _boom)
+    with pytest.raises(VerificationError, match="injected"):
+        export_yolov10_c(
+            _cached_checkpoint(),
+            output,
+            side=320,
+            expected_sha256=spec.sha256,
+            expected_size=spec.size_bytes,
+        )
+    assert output.read_bytes() == b"previous good onnx"
+    assert sidecar.read_text(encoding="utf-8") == '{"previous": true}'
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([output.name, sidecar.name])
+
+
+@_needs_checkpoint()
+def test_failed_simplification_is_an_export_failure(tmp_path: Path) -> None:
+    pytest.importorskip("ultralytics")
+    import onnxslim
+
+    original = onnxslim.slim
+    onnxslim.slim = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+    try:
+        spec = get_spec("yolov10-c")
+        with pytest.raises(VerificationError, match="simplification failed"):
+            export_yolov10_c(
+                _cached_checkpoint(),
+                tmp_path / "out.onnx",
+                side=320,
+                expected_sha256=spec.sha256,
+                expected_size=spec.size_bytes,
+            )
+        assert not (tmp_path / "out.onnx").exists()
+    finally:
+        onnxslim.slim = original
+
+
+@_needs_checkpoint()
+def test_export_does_not_write_next_to_the_checkpoint(tmp_path: Path) -> None:
+    """The checkpoint directory stays untouched, even read-only."""
+    pytest.importorskip("ultralytics")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    checkpoint = cache / "MDV6-yolov10-c.pt"
+    shutil.copyfile(_cached_checkpoint(), checkpoint)
+    sentinel = cache / "MDV6-yolov10-c.onnx"
+    sentinel.write_bytes(b"sentinel")
+    cache.chmod(0o555)
+    try:
+        spec = get_spec("yolov10-c")
+        export_yolov10_c(
+            checkpoint,
+            tmp_path / "out.onnx",
+            side=320,
+            expected_sha256=spec.sha256,
+            expected_size=spec.size_bytes,
+        )
+    finally:
+        cache.chmod(0o755)
+    assert sentinel.read_bytes() == b"sentinel"
+    assert sorted(p.name for p in cache.iterdir()) == sorted([checkpoint.name, sentinel.name])

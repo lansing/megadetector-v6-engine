@@ -19,18 +19,30 @@ packing, so FP16/INT8 files are not drop-in replacements. `quantize`,
 
 ## Licensing split
 
-The implementation lives in `src/mdv6_yolov10/` (AGPL-3.0, see its
-`LICENSE`), depending on the shared `mdv6` package — never the reverse at
-module level. It uses Ultralytics (AGPL-3.0, pinned `==8.4.231`) and
-onnxslim; the `yolov10` optional-dependency extra is the only route to
-them. Exports carry `AGPL-3.0 (weights)` in their metadata. The Apache-2.0
-`mdv6` package (including the RT-DETR pipeline) does not import it.
+The implementation is the separate AGPL-3.0 distribution `mdv6-yolov10`
+(`yolov10/`, see `yolov10/src/mdv6_yolov10/LICENSE`), depending on the
+shared Apache-2.0 `mdv6` package — never the reverse. The `mdv6` wheel
+never contains YOLOv10 code, and the `mdv6` package never imports
+`mdv6_yolov10` at module level. It uses Ultralytics (AGPL-3.0, pinned
+`==8.4.231`) and onnxslim. Exports carry `AGPL-3.0 (weights)` in their
+metadata.
 
 The preprocessing wrapper and prefix-preserving merge are ports of
 `PytorchWildlife_Export/model_exporters/` (same author); the pipeline
 (ultralytics base export → wrapper merge → metadata canonicalisation)
 reproduces `amd-mdv6/tools/mdvk/export_yolov10.py`, which produced the
 qualified reference artifacts.
+
+## Integrity and atomicity
+
+Export copies the cached checkpoint into a private per-run directory and
+verifies the copy's size and SHA-256 against the registry pin before any
+code loads it; Ultralytics intermediates stay inside that directory, and
+only files created there during the export are consumed. Simplification
+runs via `onnxslim.slim` explicitly — a failure is an export error, not a
+warning. The merged graph is validated from a staged file (external data
+off) and both the ONNX and its contract sidecar are promoted only after
+validation succeeds, so a failed export never replaces a good artifact.
 
 ## Pinned inputs
 

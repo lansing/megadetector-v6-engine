@@ -11,8 +11,8 @@ from __future__ import annotations
 from typing import Any
 
 import onnx
-
 from mdv6.errors import VerificationError
+
 from mdv6_yolov10.exporter import DEFAULT_MAX_DET, DEFAULT_OPSET
 
 # Initializer dtypes seen in qualified exports: float32 weights/biases and

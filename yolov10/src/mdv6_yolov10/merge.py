@@ -14,7 +14,11 @@ import onnx
 
 
 def merge_onnx_models(
-    first: str | Path, second: str | Path, *, prefix1: str, prefix2: str
+    first: str | Path | onnx.ModelProto,
+    second: str | Path | onnx.ModelProto,
+    *,
+    prefix1: str,
+    prefix2: str,
 ) -> onnx.ModelProto:
     """Merge ``second`` after ``first``, prefixing nodes and tensors.
 

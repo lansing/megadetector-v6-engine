@@ -244,19 +244,21 @@ def _cmd_fetch_calib(args: argparse.Namespace) -> int:
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
-    import onnx
-
-    from mdv6 import paths
-    from mdv6.export.contract import assert_contract, capture, contract_path, to_json
-    from mdv6.export.torch2onnx import artifact_name, export_onnx, sha256_file
-    from mdv6.models.rtdetr import build_deployed_model
-
+    # Validate the request before importing any optional dependency, so a
+    # bare Apache install reports usage errors instead of ModuleNotFoundError.
     spec = get_spec(args.model)
     require_implemented(spec)
     if spec.family == "yolov10":
         return _cmd_export_yolov10(args, spec)
     if spec.family != "rtdetr":
         raise stage_stub(f"export for the {spec.family} family", stage=5)
+
+    import onnx
+
+    from mdv6 import paths
+    from mdv6.export.contract import assert_contract, capture, contract_path, to_json
+    from mdv6.export.torch2onnx import artifact_name, export_onnx, sha256_file
+    from mdv6.models.rtdetr import build_deployed_model
 
     checkpoint = paths.checkpoints_dir() / spec.filename
     if not checkpoint.exists():
@@ -291,13 +293,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
 
 def _cmd_export_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
-    """FP32 static export of ``MDV6-yolov10-c`` via the AGPL ``mdv6_yolov10`` package."""
-    import onnx
-
-    from mdv6 import paths
-    from mdv6.export.contract import capture, to_json
-    from mdv6.export.torch2onnx import sha256_file
-
+    """FP32 static export of ``MDV6-yolov10-c`` via the AGPL distribution."""
     if args.precision != "fp32":
         raise UsageError(
             f"yolov10-c export supports fp32 only, not {args.precision!r}; "
@@ -306,28 +302,44 @@ def _cmd_export_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
     if args.side is None or args.side not in spec.sides:
         sides = ", ".join(str(s) for s in spec.sides)
         raise UsageError(f"yolov10-c export requires --side {sides}; got {args.side}")
-    from mdv6.models.yolov10 import export_yolov10_c
-    from mdv6_yolov10.exporter import require_ultralytics, yolov10_artifact_name
-    from mdv6_yolov10.validate import validate_yolov10_graph
 
-    require_ultralytics()
+    from mdv6 import paths
+    from mdv6.fetch import sha256_file
+    from mdv6.models.yolov10 import export_yolov10_c
+
     checkpoint = paths.checkpoints_dir() / spec.filename
     if not checkpoint.exists():
         raise UsageError(
             f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {spec.key}' first"
         )
     output = args.out or (
-        paths.ensure_dir(paths.artifacts_root()) / yolov10_artifact_name(spec.key, args.side)
+        paths.ensure_dir(paths.artifacts_root()) / _yolov10_artifact_name(spec.key, args.side)
     )
-    export_yolov10_c(checkpoint, output, side=args.side)
+    try:
+        from mdv6_yolov10.exporter import require_ultralytics
 
-    # Reopen with external data disabled: the preset must be self-contained.
+        require_ultralytics()
+        export_yolov10_c(
+            checkpoint,
+            output,
+            side=args.side,
+            expected_sha256=spec.sha256,
+            expected_size=spec.size_bytes,
+        )
+    except ModuleNotFoundError as exc:
+        raise UsageError(
+            "YOLOv10 export needs the AGPL mdv6-yolov10 distribution: "
+            "install it with 'pip install mdv6-yolov10' or, from this "
+            "repository, 'uv pip install -e ./yolov10' and re-run"
+        ) from exc
+
+    # The exporter validated the staged graph and wrote the sidecar before
+    # promotion; this reopen is for reporting only.
+    import onnx
+    from mdv6_yolov10.validate import validate_yolov10_graph
+
     proto = onnx.load(str(output), load_external_data=False)
     summary = validate_yolov10_graph(proto, side=args.side)
-    contract = capture(proto)
-    sidecar = output.with_name(output.stem + ".contract.json")
-    sidecar.write_text(to_json(contract), encoding="utf-8")
-
     print(f"wrote {output}")
     print(f"sha256: {sha256_file(output)}")
     print(
@@ -336,8 +348,13 @@ def _cmd_export_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
         f"opset {summary['opset']}, {summary['node_count']} nodes, "
         f"{summary['initializer_count']} initializers"
     )
-    print(f"contract: {sidecar}")
+    print(f"contract: {output.with_name(output.stem + '.contract.json')}")
     return int(ExitCode.OK)
+
+
+def _yolov10_artifact_name(model_key: str, side: int) -> str:
+    """Default FP32 artifact filename, without importing the AGPL package."""
+    return f"{model_key}_fp32_{side}_denorm_nhwc_uint8input.onnx"
 
 
 def _cmd_quantize(args: argparse.Namespace) -> int:

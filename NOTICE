@@ -55,13 +55,14 @@ reference for checkpoint loading and model configuration semantics:
 --------------------------------------------------------------------------------
 5. YOLOv10 export — mdv6_yolov10 (AGPL-3.0)
 --------------------------------------------------------------------------------
-The `mdv6_yolov10` package (src/mdv6_yolov10/) is licensed under the GNU
-Affero General Public License v3.0; see src/mdv6_yolov10/LICENSE. It exports
-the AGPL-3.0 MDV6-yolov10-c checkpoint via Ultralytics (AGPL-3.0,
-https://github.com/ultralytics/ultralytics, pinned to 8.4.231) and
-onnxslim. The preprocessing wrapper and graph-merge helpers are ports of
+The `mdv6_yolov10` package (yolov10/src/mdv6_yolov10/, distributed as the
+separate `mdv6-yolov10` package) is licensed under the GNU Affero General
+Public License v3.0; see yolov10/src/mdv6_yolov10/LICENSE. It exports the
+AGPL-3.0 MDV6-yolov10-c checkpoint via Ultralytics (AGPL-3.0,
+https://github.com/ultralytics/ultralytics, pinned to 8.4.231) and onnxslim.
+The preprocessing wrapper and graph-merge helpers are ports of
 `PytorchWildlife_Export/model_exporters/` (same author). The rest of this
-repository remains Apache-2.0; the `mdv6` package never imports
-`mdv6_yolov10` at module level, and the `yolov10` optional-dependency extra
-is the only route to Ultralytics. ONNX exports produced by `mdv6_yolov10`
-carry the AGPL-3.0 weight licence in their metadata.
+repository remains Apache-2.0; the `mdv6` wheel never contains the YOLOv10
+code, and the `mdv6` package never imports `mdv6_yolov10` at module level.
+ONNX exports produced by `mdv6_yolov10` carry the AGPL-3.0 weight licence
+in their metadata.

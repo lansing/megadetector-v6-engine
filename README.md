@@ -2,15 +2,16 @@
 
 Reproducible export of MegaDetector v6 to ONNX and TensorRT, with the `H_c` int8
 quantization (Conv + backbone `Add`/`MaxPool`, per-tensor, zero-point, `region_input`
-placement) and an fp16 path. RT-DETR `-c` and `-e` first; YOLOv9/v10 are registry
-placeholders.
+placement) and an fp16 path. RT-DETR `-c` and `-e` first; YOLOv9 is a registry
+placeholder. YOLOv10-C FP32 export lives in the separate AGPL-3.0 distribution
+[`yolov10/`](yolov10/) and is invoked through `mdv6 export --model yolov10-c`.
 
 > **Status: stage 6 of 6 — v1 complete for the RT-DETR family.**
 > `build` runs fetch → export → quantize → format → engine → profile in one command;
 > engines are written with a provenance sidecar, a layer table and a build log, and
 > `inspect` audits int8 kernel coverage. `format` is its own stage: `det` and `v9` are
 > single-output graphs you can derive from a raw fp32/fp16 or raw quantized graph.
-> YOLOv9/v10 remain registered placeholders with documented blockers (see
+> YOLOv9 remains a registered placeholder with documented blockers (see
 > [docs/models.md](docs/models.md)), and engines are per-GPU artifacts (no prebuilt engine
 > is shipped).
 
@@ -194,8 +195,8 @@ session-scoped.
 src/mdv6/          package: cli, errors, paths, registry, fetch, build (orchestrator)
 src/mdv6/{export,quant,format,trt,models,calib,scales}/   stages and committed data
                    models/yolov9 is a documented placeholder; models/yolov10
-                   dispatches to the AGPL-3.0 src/mdv6_yolov10/ package (fp32
-                   export only, see docs/yolov10.md)
+                   dispatches to the separate AGPL-3.0 yolov10/ distribution
+                   (fp32 export only, see docs/yolov10.md)
 tests/             unit tests (CPU, no network)
 docker/            CPU export image, pinned TensorRT build image (26.01)
 scripts/           authoring and GPU diagnostics (parity, accuracy, latency, engines)
@@ -204,5 +205,8 @@ docs/              architecture, pipeline, quantization, formats, reproducibilit
 
 ## Licensing
 
-Code Apache-2.0. Weights are downloaded from Zenodo (Apache-2.0, never committed) and
-calibration images from LILA (CDLA-Permissive-1.0, never committed). See [NOTICE](NOTICE).
+This package (`mdv6`) is Apache-2.0. The YOLOv10 exporter in `yolov10/` is a separate
+AGPL-3.0 distribution (its own `LICENSE`). Weights are downloaded from Zenodo, never
+committed: `MDV6-apa-rtdetr-*` are Apache-2.0, `MDV6-yolov10-c` is AGPL-3.0.
+Calibration images come from LILA (CDLA-Permissive-1.0, never committed).
+See [NOTICE](NOTICE).
