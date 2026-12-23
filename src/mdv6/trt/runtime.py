@@ -197,7 +197,10 @@ def host_gpu_info(device: int | None = None) -> dict[str, Any]:
     query = "name,compute_cap,driver_version,memory.total"
     command = ["nvidia-smi", f"--id={device}" if device is not None else "--id=0"]
     command += [f"--query-gpu={query}", "--format=csv,noheader,nounits"]
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        raise UsageError("nvidia-smi is not installed; a GPU and driver are required") from None
     if completed.returncode != 0:
         raise EngineError(
             "nvidia-smi failed; a GPU and driver are required: "
