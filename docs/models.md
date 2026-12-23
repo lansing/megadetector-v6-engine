@@ -1,9 +1,10 @@
 # Models
 
-v1 implements the RT-DETR family only. YOLOv9 and YOLOv10 are **registered
-placeholders**: they appear in the CLI surface and have a `ModelSpec`, but every pipeline
-stage refuses them with a specific reason. This document records the intended contract
-and what is missing, so the refusal is a design statement rather than a TODO.
+v1 implements the RT-DETR family end-to-end and the YOLOv10-C fp32 export preset
+(see `docs/yolov10.md`). YOLOv9 remains a **registered placeholder**: it appears in
+the CLI surface and has a `ModelSpec`, but every pipeline stage refuses it with a
+specific reason. This document records the intended contract and what is missing, so
+the refusal is a design statement rather than a TODO.
 
 ## Summary
 
@@ -11,7 +12,7 @@ and what is missing, so the refusal is a design statement rather than a TODO.
 |---|---|---|---|---|
 | RT-DETR | `rtdetr-c`, `rtdetr-e` | implemented | PyTorch rewrite of `rtdetrv2_pytorch`, checkpoint SHA256 | raw `pred_logits`/`pred_boxes`; merged `det` `[1,300,6]` |
 | YOLOv9 | `yolov9-c` | registered, not implemented | upstream export, MD5 only | YOLOv9-style `[B,7,N]` |
-| YOLOv10 | `yolov10-c` | registered, not implemented | upstream export, MD5 only | native `[B,N,6]`; optional YOLOv9-compatible `[B,7,N]` |
+| YOLOv10 | `yolov10-c` | fp32 export implemented (AGPL) | Ultralytics 8.4.231, checkpoint SHA256 | native `[1,300,6]`; uint8 NHWC in-graph preprocessing |
 
 The `format` stage has a family-adapter registry designed for these contracts. Only the
 RT-DETR adapter is implemented (formats `det` and `v9`); YOLOv9/v10 adapters are
@@ -60,23 +61,17 @@ Unblocking would require: a pinned source or ONNX with SHA256, the exact output 
 layout and dtype, a structural contract for the base graph, and a quantization scheme
 with its own accuracy evidence. None of that is in v1 scope.
 
-## YOLOv10 (registered placeholder)
+## YOLOv10 (fp32 export implemented)
 
-Registry: `yolov10-c`, `MDV6-yolov10-c.pt`, 640 input, MD5 `1ecc38fb…`, no SHA256,
-`implemented=False`.
+Registry: `yolov10-c`, `MDV6-yolov10-c.pt`, SHA256 `21ee78a2…74ef7` (size and MD5
+match the Zenodo record), licence AGPL-3.0, sides 320/448/640. The exporter is the
+AGPL-3.0 `mdv6_yolov10` package; see `docs/yolov10.md` for the preset, pins and
+qualification record. The contract is the native `[1,300,6]` head with uint8 NHWC
+input and `/255` preprocessing folded into the graph — not the RT-DETR
+`pred_logits`/`pred_boxes` pair, and not the YOLOv9-compatible `[B,7,N]` layout.
 
-Same four blockers as YOLOv9, with a contract that is more complicated rather than
-simpler:
-
-- the legacy export code documents YOLOv10 detector output as `[B,N,6]`
-  (`[x1,y1,x2,y2,confidence,class_id]`);
-- a YOLOv9-compatibility mode converts that to `[B,7,N]` (`[xc,yc,w,h,c0,c1,c2]`) for
-  consumers such as Frigate that expect YOLOv9 layout;
-- the number of proposals N is model/size dependent, and the native vs compatibility
-  modes are different contracts.
-
-Implementing this family would need both contracts characterised, pinned weights, and a
-family-specific selection/calibration design — not a rename of the RT-DETR path.
+Still gated for this family: `quantize` (H_c is RT-DETR-specific), `build`,
+`verify`, and `format` adapters. FP16/INT8 exports are separate, later work.
 
 ## What is deliberately not built
 

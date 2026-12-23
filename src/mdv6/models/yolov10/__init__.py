@@ -1,35 +1,38 @@
-"""Placeholder for MegaDetector v6 YOLOv10 exports.
+"""YOLOv10 export dispatch for the ``mdv6`` CLI.
 
-Not implemented in v1. The blockers are specific, not a scheduling note:
-
-* **ONNX-only inputs.** MegaDetector v6 YOLOv10 is distributed as an exported
-  artifact/checkpoint; this repository has no PyTorch source graph for it.
-* **No SHA256 pin.** The registry records the published MD5 only, so fetch is blocked
-  rather than shipping an unverified download.
-* **Different output contract.** The legacy export code describes YOLOv10 detector
-  output as ``[B, N, 6]`` and a YOLOv9-compatible variant as ``[B, 7, N]``; N is
-  model/head dependent. RT-DETR's raw outputs and H_c tensor selection do not apply.
-* **Different quantization design.** No YOLOv10 scheme, scale set or calibration
-  validation exists here.
-
-See ``docs/models.md`` for the intended contract per family.
+The implementation lives in the separately licensed ``mdv6_yolov10`` package
+(AGPL-3.0); this module only forwards, so importing ``mdv6`` never pulls in
+Ultralytics or Torch. See ``docs/yolov10.md`` for the preset and licensing.
 """
 
 from __future__ import annotations
 
-from typing import NoReturn
+from pathlib import Path
 
 FAMILY = "yolov10"
-BLOCKED_BY = (
-    "YOLOv10 is not supported in v1: no PyTorch source graph, MD5-only pin, and "
-    "YOLOv10/v9-compatible output contracts that are not characterised here"
-)
 
 
-def build(*args: object, **kwargs: object) -> NoReturn:
-    """Refuse to build a YOLOv10 model.
+def export_yolov10_c(
+    checkpoint: Path,
+    output: Path,
+    *,
+    side: int,
+    opset: int = 18,
+    simplify: bool = True,
+    max_det: int = 300,
+) -> Path:
+    """Export ``MDV6-yolov10-c`` at ``side`` to a FP32 ONNX file.
 
-    Raises:
-        NotImplementedError: Always; names the missing inputs and output contract.
+    Delegates to :func:`mdv6_yolov10.exporter.export_yolov10_c`; the import
+    is lazy so the Apache-2.0 package stays usable without the AGPL extra.
     """
-    raise NotImplementedError(BLOCKED_BY)
+    from mdv6_yolov10.exporter import export_yolov10_c as _export
+
+    return _export(
+        checkpoint,
+        output,
+        side=side,
+        opset=opset,
+        simplify=simplify,
+        max_det=max_det,
+    )

@@ -39,6 +39,20 @@ torch = [
   "pillow>=10,<12",
   "pyyaml>=6,<7",
 ]
+# YOLOv10-C FP32 export (src/mdv6_yolov10, AGPL-3.0 — see its LICENSE). The
+# ultralytics pin is the version that produced the qualified reference
+# artifacts; onnxslim performs the `simplify` pass. Apache installs must not
+# take this extra: it is the only route to Ultralytics.
+yolov10 = [
+  "ultralytics==8.4.231",
+  "onnxslim==0.1.90",
+  "torch==2.15.0",
+  "numpy>=1.26,<3",
+  "onnx>=1.16,<2",
+  "onnxruntime>=1.18,<2",
+  "pillow>=10,<12",
+  "pyyaml>=6,<7",
+]
 dev = [
   "mypy>=1.11",
   "pytest>=8.2",
@@ -53,7 +67,10 @@ mdv6 = "mdv6.cli:main"
 Homepage = "https://github.com/OWNER/megadetector-v6-engine"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mdv6"]
+# mdv6 is Apache-2.0; mdv6_yolov10 is AGPL-3.0 (src/mdv6_yolov10/LICENSE).
+# Both ship in one wheel by design: the YOLOv10 code is a separate package
+# and the Apache package never imports it at module level.
+packages = ["src/mdv6", "src/mdv6_yolov10"]
 
 [tool.ruff]
 line-length = 100
@@ -101,6 +118,11 @@ mypy_path = "src"
 [[tool.mypy.overrides]]
 # Optional extras: absent in the CPU CI job, present for local export/parity runs.
 module = ["torch", "torch.*", "onnxruntime", "onnxruntime.*", "PIL", "PIL.*"]
+ignore_missing_imports = true
+
+[[mypy.overrides]]
+# AGPL extra: ultralytics/onnxslim ship no stubs; version-pinned in pyproject.
+module = ["ultralytics", "ultralytics.*", "onnxslim", "onnxslim.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

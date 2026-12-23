@@ -193,7 +193,9 @@ session-scoped.
 ```
 src/mdv6/          package: cli, errors, paths, registry, fetch, build (orchestrator)
 src/mdv6/{export,quant,format,trt,models,calib,scales}/   stages and committed data
-                   models/yolov9, models/yolov10 are documented placeholders
+                   models/yolov9 is a documented placeholder; models/yolov10
+                   dispatches to the AGPL-3.0 src/mdv6_yolov10/ package (fp32
+                   export only, see docs/yolov10.md)
 tests/             unit tests (CPU, no network)
 docker/            CPU export image, pinned TensorRT build image (26.01)
 scripts/           authoring and GPU diagnostics (parity, accuracy, latency, engines)

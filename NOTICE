@@ -24,11 +24,13 @@ module and in docs/models.md.
 MegaDetector v6 checkpoints are downloaded at runtime from Zenodo record 15398270:
 
   https://zenodo.org/records/15398270
-  Models: MDV6-apa-rtdetr-c.pth, MDV6-apa-rtdetr-e.pth (Apache-2.0)
+  Models: MDV6-apa-rtdetr-c.pth, MDV6-apa-rtdetr-e.pth (Apache-2.0),
+          MDV6-yolov10-c.pt (AGPL-3.0)
   Provided by Microsoft AI for Good Lab / PyTorch-Wildlife.
 
 Weights are never redistributed by this repository. Downloads are pinned by SHA256 in
-src/mdv6/registry.py.
+src/mdv6/registry.py. The licence recorded for each checkpoint is its upstream
+licence, independent of this repository's code licence.
 
 --------------------------------------------------------------------------------
 3. Calibration data — LILA WCS Camera Traps
@@ -49,3 +51,17 @@ no code from it is copied here. PyTorch-Wildlife (MIT, Microsoft) was consulted 
 reference for checkpoint loading and model configuration semantics:
 
   https://github.com/microsoft/CameraTraps
+
+--------------------------------------------------------------------------------
+5. YOLOv10 export — mdv6_yolov10 (AGPL-3.0)
+--------------------------------------------------------------------------------
+The `mdv6_yolov10` package (src/mdv6_yolov10/) is licensed under the GNU
+Affero General Public License v3.0; see src/mdv6_yolov10/LICENSE. It exports
+the AGPL-3.0 MDV6-yolov10-c checkpoint via Ultralytics (AGPL-3.0,
+https://github.com/ultralytics/ultralytics, pinned to 8.4.231) and
+onnxslim. The preprocessing wrapper and graph-merge helpers are ports of
+`PytorchWildlife_Export/model_exporters/` (same author). The rest of this
+repository remains Apache-2.0; the `mdv6` package never imports
+`mdv6_yolov10` at module level, and the `yolov10` optional-dependency extra
+is the only route to Ultralytics. ONNX exports produced by `mdv6_yolov10`
+carry the AGPL-3.0 weight licence in their metadata.

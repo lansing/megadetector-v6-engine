@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from mdv6 import __version__
 from mdv6.errors import ExitCode, Mdv6Error, UsageError, stage_stub
 from mdv6.fetch import fetch_checkpoint
-from mdv6.registry import get_spec, model_keys, require_implemented
+from mdv6.registry import ModelSpec, get_spec, model_keys, require_implemented
 
 if TYPE_CHECKING:
     from mdv6.format.input import InputTransform
@@ -65,6 +65,13 @@ def build_parser() -> argparse.ArgumentParser:
     export = sub.add_parser("export", help="export a checkpoint to ONNX (canonical raw graph)")
     _add_model(export)
     export.add_argument("--precision", required=True, choices=["fp32", "fp16"])
+    export.add_argument(
+        "--side",
+        type=int,
+        choices=[320, 448, 640],
+        default=None,
+        help="square input side; required for yolov10-c, ignored for rtdetr",
+    )
     export.add_argument("-o", "--out", type=Path, default=None, help="output ONNX path (raw)")
     export.set_defaults(handler=_cmd_export)
 
@@ -246,6 +253,8 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
     spec = get_spec(args.model)
     require_implemented(spec)
+    if spec.family == "yolov10":
+        return _cmd_export_yolov10(args, spec)
     if spec.family != "rtdetr":
         raise stage_stub(f"export for the {spec.family} family", stage=5)
 
@@ -277,6 +286,56 @@ def _cmd_export(args: argparse.Namespace) -> int:
     print(f"wrote {output}")
     print(f"sha256: {sha256_file(output)}")
     print(verdict)
+    print(f"contract: {sidecar}")
+    return int(ExitCode.OK)
+
+
+def _cmd_export_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
+    """FP32 static export of ``MDV6-yolov10-c`` via the AGPL ``mdv6_yolov10`` package."""
+    import onnx
+
+    from mdv6 import paths
+    from mdv6.export.contract import capture, to_json
+    from mdv6.export.torch2onnx import sha256_file
+
+    if args.precision != "fp32":
+        raise UsageError(
+            f"yolov10-c export supports fp32 only, not {args.precision!r}; "
+            "fp16/int8 are separate, later work (see docs/yolov10.md)"
+        )
+    if args.side is None or args.side not in spec.sides:
+        sides = ", ".join(str(s) for s in spec.sides)
+        raise UsageError(f"yolov10-c export requires --side {sides}; got {args.side}")
+    from mdv6.models.yolov10 import export_yolov10_c
+    from mdv6_yolov10.exporter import require_ultralytics, yolov10_artifact_name
+    from mdv6_yolov10.validate import validate_yolov10_graph
+
+    require_ultralytics()
+    checkpoint = paths.checkpoints_dir() / spec.filename
+    if not checkpoint.exists():
+        raise UsageError(
+            f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {spec.key}' first"
+        )
+    output = args.out or (
+        paths.ensure_dir(paths.artifacts_root()) / yolov10_artifact_name(spec.key, args.side)
+    )
+    export_yolov10_c(checkpoint, output, side=args.side)
+
+    # Reopen with external data disabled: the preset must be self-contained.
+    proto = onnx.load(str(output), load_external_data=False)
+    summary = validate_yolov10_graph(proto, side=args.side)
+    contract = capture(proto)
+    sidecar = output.with_name(output.stem + ".contract.json")
+    sidecar.write_text(to_json(contract), encoding="utf-8")
+
+    print(f"wrote {output}")
+    print(f"sha256: {sha256_file(output)}")
+    print(
+        f"contract: {summary['input']['dtype']} {summary['input']['shape']} -> "
+        f"{summary['output']['dtype']} {summary['output']['shape']}, "
+        f"opset {summary['opset']}, {summary['node_count']} nodes, "
+        f"{summary['initializer_count']} initializers"
+    )
     print(f"contract: {sidecar}")
     return int(ExitCode.OK)
 
@@ -419,6 +478,11 @@ def _cmd_build(args: argparse.Namespace) -> int:
     from mdv6.build import build_model
     from mdv6.trt.runtime import DEFAULT_IMAGE
 
+    spec = get_spec(args.model)
+    require_implemented(spec)
+    if spec.family != "rtdetr":
+        raise stage_stub(f"build for the {spec.family} family", stage=5)
+
     format_name, transform = _format_request(args, default="det")
     result = build_model(
         args.model,
@@ -526,6 +590,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         )
     spec = get_spec(model_key)
     require_implemented(spec)
+    if spec.family != "rtdetr":
+        raise stage_stub(f"verify for the {spec.family} family", stage=5)
 
     checkpoint = paths.checkpoints_dir() / spec.filename
     if not checkpoint.exists():

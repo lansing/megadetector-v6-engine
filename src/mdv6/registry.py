@@ -6,9 +6,11 @@ external corroboration, by the MD5 published on the Zenodo record. Entries marke
 already shaped for them, but they must fail with a one-line explanation rather than
 a traceback.
 
-Provenance: MegaDetector v6 weights, Zenodo record 15398270, Apache-2.0.
-SHA256 values were computed from the official files and cross-checked against the
-record's published MD5 (see ``docs/logs/PRODUCTION-LOG.md``).
+Provenance: MegaDetector v6 weights, Zenodo record 15398270. The ``rtdetr-*``
+keys fetch the Apache-2.0 ``MDV6-apa-rtdetr-*`` checkpoints; ``yolov10-c``
+fetches the AGPL-3.0 ``MDV6-yolov10-c.pt``. SHA256 values were computed from
+the official files and cross-checked against the record's published MD5 (see
+``docs/logs/PRODUCTION-LOG.md``).
 """
 
 from __future__ import annotations
@@ -36,6 +38,11 @@ class ModelSpec:
     licence: str = "Apache-2.0"
     implemented: bool = True
     blocked_by: str = ""
+    # Static input sides the family-specific export preset supports. Empty for
+    # families whose export is not side-parameterised (RT-DETR exports at
+    # ``input_size``). The CLI validates --side against this, before loading
+    # any model code.
+    sides: tuple[int, ...] = ()
 
     @property
     def url(self) -> str:
@@ -91,15 +98,15 @@ REGISTRY: dict[str, ModelSpec] = {
         display_name="MegaDetector v6 YOLOv10 Compact",
         family="yolov10",
         filename="MDV6-yolov10-c.pt",
-        sha256="",
+        # Computed from the official Zenodo file; size and MD5 match the record.
+        sha256="21ee78a2d4887128e2a4920937d3295b493f44d788d13e1a635378c16dd74ef7",
         md5="1ecc38fbe462320ea33bf3c57e9e1561",
         size_bytes=5_752_051,
         input_size=640,
-        implemented=False,
-        blocked_by=(
-            "not supported in v1: no PyTorch source graph, no SHA256 pin (MD5 only), "
-            "and a YOLOv9 output contract that is not characterised here; see docs/models.md"
-        ),
+        licence="AGPL-3.0",
+        # implemented=True enables fetch and the fp32 export preset only.
+        # quantize/build/format adapters for YOLOv10 remain gated in the CLI.
+        sides=(320, 448, 640),
     ),
 }
 
