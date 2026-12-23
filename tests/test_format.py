@@ -269,6 +269,53 @@ def test_format_gate_rejects_wrong_shape() -> None:
     assert any("shape" in problem for problem in problems)
 
 
+def test_fp16_build_always_formats_the_requested_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: fp16 + v9 without input wrapping used to build from the raw
+    two-output base and land on the same engine path as det."""
+    import mdv6.build as build_module
+    from mdv6.trt.build import EngineBuild
+
+    captured: dict[str, Path] = {}
+
+    def fake_build_engine(onnx_path: Path, **kwargs: object) -> EngineBuild:
+        output = Path(str(kwargs["output"]))
+        captured["onnx"] = onnx_path
+        captured["output"] = output
+        return EngineBuild(
+            engine=output,
+            sidecar=Path("sidecar.json"),
+            layers=Path("layers.json"),
+            log=Path("build.log"),
+            sha256="0" * 64,
+            size_bytes=1,
+            trt_version="test",
+            gpu_name="test",
+            sm=0,
+            workspace_mib=2048,
+            build_seconds=None,
+            wall_seconds=0.0,
+        )
+
+    monkeypatch.setattr(build_module, "_ensure_checkpoint", lambda spec, say: Path("ck.pt"))
+    monkeypatch.setattr(
+        build_module, "_ensure_fp16", lambda spec, artifacts, force, say: (Path("base.onnx"), True)
+    )
+    monkeypatch.setattr(
+        build_module,
+        "_ensure_formatted_fp16",
+        lambda spec, base, artifacts, format_name, transform, force, say: (
+            Path(f"{spec.key}_fp16_{format_name}.onnx"),
+            True,
+        ),
+    )
+    monkeypatch.setattr(build_module, "build_engine", fake_build_engine)
+
+    result = build_module.build_model("rtdetr-c", precision="fp16", format_name="v9", profile=False)
+    assert captured["onnx"].name == "rtdetr-c_fp16_v9.onnx"
+    assert captured["output"].name == "rtdetr-c_fp16_v9.trt"
+    assert "format" in result.steps_built
+
+
 # --- input preprocessing ----------------------------------------------------
 
 
@@ -314,9 +361,7 @@ def test_preprocessor_is_numerically_exact() -> None:
         InputTransform(uint8=True, nhwc=True),
         compute_dtype="float32",
     )
-    session = ort.InferenceSession(
-        wrapped.SerializeToString(), providers=["CPUExecutionProvider"]
-    )
+    session = ort.InferenceSession(wrapped.SerializeToString(), providers=["CPUExecutionProvider"])
     pixels = np.random.default_rng(11).integers(0, 256, size=(1, 640, 640, 3), dtype=np.uint8)
     (actual,) = session.run(None, {session.get_inputs()[0].name: pixels})
     expected = np.ascontiguousarray(pixels.astype(np.float32).transpose(0, 3, 1, 2) / 255.0)
@@ -376,15 +421,64 @@ def test_gate_rejects_a_missing_preprocessor() -> None:
     assert any("input dtype" in problem for problem in problems)
 
 
+def _wrapped_raw(transform: InputTransform) -> onnx.ModelProto:
+    return prepend(tiny_raw_graph(), transform, compute_dtype="float32")
+
+
+def test_gate_rejects_wrong_preprocessor_scale() -> None:
+    model = _wrapped_raw(InputTransform(uint8=True, nhwc=True))
+    # A correctly named chain with the wrong divisor must not pass: names alone
+    # do not establish that the graph normalises by 255.
+    for tensor in model.graph.initializer:
+        if tensor.name == "PreprocessorScale":
+            tensor.raw_data = np.array([1.0], dtype=np.float32).tobytes()
+    problems = check_format(
+        model,
+        format_name="raw",
+        dtype="float32",
+        transform=InputTransform(uint8=True, nhwc=True),
+        base_dims=[1, 3, 640, 640],
+    )
+    assert any("255.0" in problem for problem in problems), problems
+
+
+def test_gate_rejects_wrong_transpose_perm() -> None:
+    model = _wrapped_raw(InputTransform(uint8=True, nhwc=True))
+    for node in model.graph.node:
+        if node.name == "PreprocessorTranspose":
+            node.attribute[0].ints[:] = [0, 1, 2, 3]
+    problems = check_format(
+        model,
+        format_name="raw",
+        dtype="float32",
+        transform=InputTransform(uint8=True, nhwc=True),
+        base_dims=[1, 3, 640, 640],
+    )
+    assert any("perm [0, 3, 1, 2]" in problem for problem in problems), problems
+
+
+def test_gate_rejects_wrong_cast_target() -> None:
+    model = _wrapped_raw(InputTransform(uint8=True, nhwc=True))
+    for node in model.graph.node:
+        if node.name == "PreprocessorCast":
+            node.attribute[0].i = TensorProto.FLOAT16
+    problems = check_format(
+        model,
+        format_name="raw",
+        dtype="float32",
+        transform=InputTransform(uint8=True, nhwc=True),
+        base_dims=[1, 3, 640, 640],
+    )
+    assert any("PreprocessorCast targets dtype" in problem for problem in problems), problems
+
+
 def test_wrapped_format_passes_the_gate(tmp_path: Path) -> None:
     require(C_RAW)
     model = onnx.load(str(C_RAW))
     q = sum(1 for node in model.graph.node if node.op_type == "QuantizeLinear")
     dq = sum(1 for node in model.graph.node if node.op_type == "DequantizeLinear")
     transform = InputTransform(uint8=True, nhwc=True)
-    det = format_graph(
-        C_RAW, "det", output=tmp_path / "det_wrapped.onnx", transform=transform
-    )
+    det = format_graph(C_RAW, "det", output=tmp_path / "det_wrapped.onnx", transform=transform)
     assert det.nodes == 984 + transform.node_count()
     assert det.input_dtype == "uint8"
     assert det.input_shape == [1, 640, 640, 3]
@@ -420,9 +514,7 @@ def test_uint8_nhwc_input_matches_canonical_float_input(tmp_path: Path) -> None:
     plain = ort.InferenceSession(str(canonical.output), providers=["CPUExecutionProvider"])
     wrapped_session = ort.InferenceSession(str(wrapped.output), providers=["CPUExecutionProvider"])
     (det_plain,) = plain.run(None, {plain.get_inputs()[0].name: float_nchw})
-    (det_wrapped,) = wrapped_session.run(
-        None, {wrapped_session.get_inputs()[0].name: pixels}
-    )
+    (det_wrapped,) = wrapped_session.run(None, {wrapped_session.get_inputs()[0].name: pixels})
     assert np.array_equal(det_plain, det_wrapped)
 
 
@@ -442,9 +534,7 @@ def test_uint8_nhwc_input_matches_canonical_on_fp32(tmp_path: Path) -> None:
     plain = ort.InferenceSession(str(canonical.output), providers=["CPUExecutionProvider"])
     wrapped_session = ort.InferenceSession(str(wrapped.output), providers=["CPUExecutionProvider"])
     (det_plain,) = plain.run(None, {plain.get_inputs()[0].name: float_nchw})
-    (det_wrapped,) = wrapped_session.run(
-        None, {wrapped_session.get_inputs()[0].name: pixels}
-    )
+    (det_wrapped,) = wrapped_session.run(None, {wrapped_session.get_inputs()[0].name: pixels})
     assert np.allclose(det_plain, det_wrapped, atol=1e-5, rtol=0)
 
 
@@ -470,9 +560,7 @@ def test_wrapped_raw_format_passes_the_gate(tmp_path: Path) -> None:
     q = sum(1 for node in model.graph.node if node.op_type == "QuantizeLinear")
     dq = sum(1 for node in model.graph.node if node.op_type == "DequantizeLinear")
     transform = InputTransform(uint8=True)
-    result = format_graph(
-        C_RAW, "raw", output=tmp_path / "raw_uint8.onnx", transform=transform
-    )
+    result = format_graph(C_RAW, "raw", output=tmp_path / "raw_uint8.onnx", transform=transform)
     assert result.nodes == 951 + transform.node_count()
     assert (
         check_format(

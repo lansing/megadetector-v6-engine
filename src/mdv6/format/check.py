@@ -136,9 +136,7 @@ def _check_input(
     expected_elem = INPUT_DTYPE_ELEM[transform.input_dtype(dtype)]
     expected_dims = transform.input_shape(base_dims)
     if value.type.tensor_type.elem_type != expected_elem:
-        problems.append(
-            f"input dtype {value.type.tensor_type.elem_type}, expected {expected_elem}"
-        )
+        problems.append(f"input dtype {value.type.tensor_type.elem_type}, expected {expected_elem}")
     if _dims(value) != expected_dims:
         problems.append(f"input shape {_dims(value)}, expected {expected_dims}")
 
@@ -149,9 +147,7 @@ def _check_input(
         if node.name.startswith(NODE_PREFIX)
     )
     if actual_names != expected_names:
-        problems.append(
-            f"preprocessor nodes {list(actual_names)}, expected {list(expected_names)}"
-        )
+        problems.append(f"preprocessor nodes {list(actual_names)}, expected {list(expected_names)}")
     if not transform.enabled:
         stray = [node.name for node in model.graph.node if node.name.startswith(NODE_PREFIX)]
         if stray:
@@ -167,7 +163,91 @@ def _check_input(
                 problems.append(f"preprocessor node {node.name} reads unknown tensor {name!r}")
         if node.op_type in {"QuantizeLinear", "DequantizeLinear"}:
             problems.append(f"quantizer inside the preprocessor: {node.name}")
+    problems.extend(_check_preprocessor_semantics(model, transform, dtype, value))
     return problems
+
+
+def _check_preprocessor_semantics(
+    model: onnx.ModelProto,
+    transform: InputTransform,
+    dtype: str,
+    graph_input: onnx.ValueInfoProto,
+) -> list[str]:
+    """Check the preprocessor chain's operations, not just node names.
+
+    The chain must be exactly Cast(to compute dtype) -> Transpose(perm
+    [0, 3, 1, 2]) -> Div by the 255.0 scale initializer, consuming the graph
+    input and feeding the rest of the graph. A renamed or rescaled chain
+    with the right names is still a wrong graph.
+    """
+    if not transform.enabled:
+        return []
+    nodes = {node.name: node for node in model.graph.node if node.name in transform.node_names()}
+    expected_dtype = onnx.TensorProto.FLOAT16 if dtype == "float16" else onnx.TensorProto.FLOAT
+    source = graph_input.name
+    for name in transform.node_names():
+        node = nodes.get(name)
+        if node is None:
+            continue  # missing-node problem already reported above
+        if name == "PreprocessorCast":
+            if node.op_type != "Cast" or len(node.input) != 1 or node.input[0] != source:
+                return ["PreprocessorCast must be a single-input Cast of the graph input"]
+            target = _int_attr(node, "to")
+            if target != expected_dtype:
+                return [f"PreprocessorCast targets dtype {target}, expected {expected_dtype}"]
+        elif name == "PreprocessorTranspose":
+            if (
+                node.op_type != "Transpose"
+                or len(node.input) != 1
+                or node.input[0] != source
+                or _ints_attr(node, "perm") != [0, 3, 1, 2]
+            ):
+                return [
+                    "PreprocessorTranspose must be a single-input Transpose with perm [0, 3, 1, 2]"
+                ]
+        elif name == "PreprocessorNormalized":
+            if (
+                node.op_type != "Div"
+                or len(node.input) != 2
+                or node.input[0] != source
+                or node.input[1] != SCALE_INITIALIZER
+            ):
+                return ["PreprocessorNormalized must be Div(input, PreprocessorScale)"]
+            scale = next((t for t in model.graph.initializer if t.name == SCALE_INITIALIZER), None)
+            if scale is None:
+                return [f"missing scale initializer {SCALE_INITIALIZER!r}"]
+            if scale.data_type != expected_dtype:
+                return [
+                    f"{SCALE_INITIALIZER} has dtype {scale.data_type}, expected {expected_dtype}"
+                ]
+            value = onh.to_array(scale)
+            if value.size != 1 or float(value.ravel()[0]) != 255.0:
+                return [f"{SCALE_INITIALIZER} must be scalar 255.0, got {value!r}"]
+        source = node.output[0]
+    # The chain's final output must feed the original graph, not dead-end.
+    consumers = {
+        name
+        for node in model.graph.node
+        if not node.name.startswith(NODE_PREFIX)
+        for name in node.input
+    }
+    if source not in consumers:
+        return [f"preprocessor output {source!r} is not consumed by the graph"]
+    return []
+
+
+def _int_attr(node: onnx.NodeProto, name: str) -> int | None:
+    for attr in node.attribute:
+        if attr.name == name:
+            return int(attr.i)
+    return None
+
+
+def _ints_attr(node: onnx.NodeProto, name: str) -> list[int] | None:
+    for attr in node.attribute:
+        if attr.name == name:
+            return [int(v) for v in attr.ints]
+    return None
 
 
 def _check_quantizers(model: onnx.ModelProto, format_name: str) -> list[str]:

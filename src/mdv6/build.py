@@ -238,18 +238,18 @@ def build_model(
         base, built = _ensure_fp16(spec, artifacts, force, say)
         if built:
             steps.append("export")
-        if transform.enabled:
-            onnx_path, built = _ensure_formatted_fp16(
-                spec, base, artifacts, format_name, transform, force, say
-            )
-            if built:
-                steps.append("format")
-        else:
-            onnx_path = base
+        # Always format: the requested output contract applies whether or not
+        # input wrapping is enabled. Passing the raw two-output base to
+        # TensorRT would silently build a different engine than requested.
+        onnx_path, built = _ensure_formatted_fp16(
+            spec, base, artifacts, format_name, transform, force, say
+        )
+        if built:
+            steps.append("format")
 
-    suffix = ""
-    if precision == "int8" or transform.enabled:
-        suffix = ("" if format_name == "det" else f"_{format_name}") + transform.suffix
+    # Output name follows the requested contract, not the wrapping: fp16 v9
+    # and fp16 det must never collide on one path.
+    suffix = ("" if format_name == "det" else f"_{format_name}") + transform.suffix
     target = output or artifacts / engine_name(spec.key, precision, H_C.name, suffix)
     engine = build_engine(
         onnx_path,

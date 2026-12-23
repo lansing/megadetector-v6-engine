@@ -147,8 +147,7 @@ def format_graph(
         adapter = ADAPTERS[family_name]
         if format_name not in adapter.supported_formats:
             raise UsageError(
-                f"{family_name} supports formats {adapter.supported_formats}, "
-                f"not {format_name!r}"
+                f"{family_name} supports formats {adapter.supported_formats}, not {format_name!r}"
             )
         converted = adapter.convert(model, format_name, dtype)
     converted = prepend(converted, transform, compute_dtype=dtype)

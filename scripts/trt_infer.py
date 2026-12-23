@@ -76,6 +76,22 @@ def main() -> int:
     output_shape = tuple(engine.get_tensor_shape(output_name))
     if any(dim < 0 for dim in input_shape) or any(dim < 0 for dim in output_shape):
         raise SystemExit(f"dynamic shapes are not supported: {input_shape} -> {output_shape}")
+    # This runner only builds float32 NCHW host buffers. A wrapped engine
+    # (uint8 or NHWC input, v9 output) would otherwise read float bytes as
+    # pixels or fail a shape assignment mid-run; reject it before inference.
+    input_dtype = engine.get_tensor_dtype(input_name)
+    output_dtype = engine.get_tensor_dtype(output_name)
+    if (
+        input_dtype != trt.DataType.FLOAT
+        or input_shape != (1, 3, INPUT_SIZE, INPUT_SIZE)
+        or output_dtype != trt.DataType.FLOAT
+        or output_shape != (1, 300, 6)
+    ):
+        raise SystemExit(
+            f"unsupported engine contract: {input_dtype} {input_shape} -> "
+            f"{output_dtype} {output_shape}; expected float32 (1, 3, 640, 640) "
+            "-> float32 (1, 300, 6) (det-formatted, unwrapped engine)"
+        )
     context.set_input_shape(input_name, input_shape)
 
     input_bytes = int(np.prod(input_shape)) * 4
