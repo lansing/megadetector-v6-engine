@@ -51,3 +51,44 @@ jobs:
           code=$?
           set -e
           test "$code" -eq 5
+          # Usage errors must fire before any optional dependency is needed:
+          # missing --side is a usage error even without the AGPL distribution.
+          set +e
+          uv run mdv6 export --model yolov10-c --precision fp32
+          code=$?
+          set -e
+          test "$code" -eq 2
+
+  yolov10:
+    name: yolov10 export (AGPL-3.0 distribution)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Install core + AGPL distribution
+        run: |
+          uv sync --frozen --extra dev --extra torch
+          uv pip install --python .venv/bin/python 'ultralytics==8.4.231' 'onnxslim==0.1.90' -e ./yolov10 --no-deps
+
+      - name: Lint, format and types (yolov10)
+        run: |
+          uv run ruff check yolov10
+          uv run ruff format --check yolov10
+          uv run mypy --config-file yolov10/pyproject.toml yolov10/src yolov10/tests
+
+      - name: Tests (yolov10)
+        run: uv run pytest yolov10/tests -q
+
+      - name: Wheel split smoke test
+        run: |
+          uv build --wheel -o /tmp/wheels
+          uv build --wheel -o /tmp/wheels --project yolov10
+          uv venv --python 3.11 /tmp/smoke
+          uv pip install --python /tmp/smoke/bin/python --no-index /tmp/wheels/mdv6-*.whl
+          /tmp/smoke/bin/python -c "import mdv6; import importlib.util; assert importlib.util.find_spec('mdv6_yolov10') is None, 'AGPL package leaked into core wheel'"

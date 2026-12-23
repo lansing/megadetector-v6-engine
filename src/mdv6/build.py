@@ -21,7 +21,7 @@ from pathlib import Path
 import onnx
 
 from mdv6 import paths
-from mdv6.errors import UsageError
+from mdv6.errors import UsageError, stage_stub
 from mdv6.export.contract import assert_contract, capture, contract_path, to_json
 from mdv6.export.torch2onnx import artifact_name, export_onnx
 from mdv6.fetch import fetch_checkpoint
@@ -213,6 +213,8 @@ def build_model(
     transform = transform or InputTransform()
     spec = get_spec(model_key)
     require_implemented(spec)
+    if spec.family != "rtdetr":
+        raise stage_stub(f"build for the {spec.family} family", stage=5)
     if precision not in {"int8", "fp16"}:
         raise UsageError(f"unsupported precision {precision!r}")
     if format_name not in {"det", "v9"}:

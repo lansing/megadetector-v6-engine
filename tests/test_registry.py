@@ -34,10 +34,19 @@ def test_checkpoint_urls_are_zenodo_and_carry_the_filename() -> None:
 
 
 def test_placeholders_are_marked_not_implemented() -> None:
-    for key in ("yolov9-c", "yolov10-c"):
-        spec = get_spec(key)
-        assert spec.implemented is False
-        assert spec.blocked_by, key
+    spec = get_spec("yolov9-c")
+    assert spec.implemented is False
+    assert spec.blocked_by
+
+
+def test_yolov10_c_is_implemented_with_a_verified_pin() -> None:
+    # implemented=True enables fetch + the fp32 export preset only; the
+    # quantize/build/format adapters stay gated in the CLI (see docs/yolov10.md).
+    spec = get_spec("yolov10-c")
+    assert spec.implemented is True
+    assert spec.sha256
+    assert spec.licence == "AGPL-3.0"
+    assert spec.sides == (320, 448, 640)
 
 
 def test_get_spec_unknown_lists_choices() -> None:
