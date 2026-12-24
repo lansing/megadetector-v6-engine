@@ -33,6 +33,7 @@ def checkpoint_for(model_key: str) -> Path:
     return checkpoint
 
 
+@pytest.mark.acceptance
 @pytest.mark.parametrize("model_key", sorted(EXPECTED_NODES))
 def test_exported_graph_matches_committed_contract(model_key: str, tmp_path: Path) -> None:
     model = build_deployed_model(model_key, checkpoint_for(model_key))
@@ -42,6 +43,7 @@ def test_exported_graph_matches_committed_contract(model_key: str, tmp_path: Pat
     assert contract["node_count"] == EXPECTED_NODES[model_key]
 
 
+@pytest.mark.acceptance
 def test_numeric_parity_on_a_fixed_random_input(tmp_path: Path) -> None:
     """Raw outputs must agree to 1e-4; detection-set parity is the script's job."""
     model = build_deployed_model("rtdetr-c", checkpoint_for("rtdetr-c"))

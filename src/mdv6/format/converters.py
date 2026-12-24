@@ -107,6 +107,19 @@ def dtype_name(elem_type: int) -> str:
     raise ValueError(f"unsupported graph input dtype {elem_type}; expected float32/float16")
 
 
+def input_dtype_name(elem_type: int) -> str:
+    """Map a graph *input* element type to its record label."""
+    if elem_type == onnx.TensorProto.UINT8:
+        return "uint8"
+    if elem_type == onnx.TensorProto.INT8:
+        return "int8"
+    if elem_type == onnx.TensorProto.FLOAT16:
+        return "float16"
+    if elem_type == onnx.TensorProto.FLOAT:
+        return "float32"
+    raise ValueError(f"unsupported graph input dtype {elem_type}")
+
+
 def torch_dtype(name: str) -> torch.dtype:
     """Map a dtype label to a torch dtype."""
     if name == "float16":

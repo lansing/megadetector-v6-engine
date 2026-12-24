@@ -66,8 +66,25 @@ def test_registry_pin_is_verified_and_agpl() -> None:
 
 def test_artifact_name_carries_side_and_preset() -> None:
     assert yolov10_artifact_name("yolov10-c", 448) == (
-        "yolov10-c_fp32_448_denorm_nhwc_uint8input.onnx"
+        "mdv6-yolov10-c_fp32_uint8-nhwc_det_448.onnx"
     )
+    assert yolov10_artifact_name("yolov10-c", 320, input_mode="fp32-nchw") == (
+        "mdv6-yolov10-c_fp32_fp32-nchw_det_320.onnx"
+    )
+
+
+def test_validate_accepts_fp32_nchw_graph() -> None:
+    model = _tiny_graph(dtype=TensorProto.FLOAT)
+    model.graph.input[0].type.tensor_type.shape.dim[1].dim_value = 3
+    model.graph.input[0].type.tensor_type.shape.dim[3].dim_value = SIDE
+    summary = validate_yolov10_graph(model, side=SIDE, input_mode="fp32-nchw")
+    assert summary["input"]["shape"] == [1, 3, SIDE, SIDE]
+    assert summary["input"]["mode"] == "fp32-nchw"
+
+
+def test_validate_rejects_nchw_graph_as_uint8_nhwc() -> None:
+    with pytest.raises(VerificationError, match="dtype"):
+        validate_yolov10_graph(_tiny_graph(dtype=TensorProto.FLOAT), side=SIDE)
 
 
 def test_cli_export_requires_side() -> None:
@@ -190,11 +207,12 @@ def test_merge_preserves_prefixes(tmp_path: Path) -> None:
 
 
 @_needs_checkpoint()
+@pytest.mark.acceptance
 def test_end_to_end_export_320(tmp_path: Path) -> None:
     """Real export, only when the checkpoint and AGPL extra are present."""
     pytest.importorskip("ultralytics")
     spec = get_spec("yolov10-c")
-    output = tmp_path / "yolov10-c_fp32_320_denorm_nhwc_uint8input.onnx"
+    output = tmp_path / "mdv6-yolov10-c_fp32_uint8-nhwc_det_320.onnx"
     export_yolov10_c(
         _cached_checkpoint(),
         output,
@@ -267,6 +285,7 @@ def test_truncated_checkpoint_is_rejected_before_loading(
 
 
 @_needs_checkpoint()
+@pytest.mark.acceptance
 def test_failed_validation_preserves_existing_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -275,7 +294,7 @@ def test_failed_validation_preserves_existing_output(
     import mdv6_yolov10.validate as validate_module
 
     spec = get_spec("yolov10-c")
-    output = tmp_path / "yolov10-c_fp32_320_denorm_nhwc_uint8input.onnx"
+    output = tmp_path / "mdv6-yolov10-c_fp32_uint8-nhwc_det_320.onnx"
     output.write_bytes(b"previous good onnx")
     sidecar = output.with_name(output.stem + ".contract.json")
     sidecar.write_text('{"previous": true}', encoding="utf-8")
@@ -298,6 +317,7 @@ def test_failed_validation_preserves_existing_output(
 
 
 @_needs_checkpoint()
+@pytest.mark.acceptance
 def test_failed_simplification_is_an_export_failure(tmp_path: Path) -> None:
     pytest.importorskip("ultralytics")
     import onnxslim
@@ -320,6 +340,7 @@ def test_failed_simplification_is_an_export_failure(tmp_path: Path) -> None:
 
 
 @_needs_checkpoint()
+@pytest.mark.acceptance
 def test_export_does_not_write_next_to_the_checkpoint(tmp_path: Path) -> None:
     """The checkpoint directory stays untouched, even read-only."""
     pytest.importorskip("ultralytics")
@@ -343,3 +364,29 @@ def test_export_does_not_write_next_to_the_checkpoint(tmp_path: Path) -> None:
         cache.chmod(0o755)
     assert sentinel.read_bytes() == b"sentinel"
     assert sorted(p.name for p in cache.iterdir()) == sorted([checkpoint.name, sentinel.name])
+
+
+def test_canonicalise_preproc_flags_follow_preset() -> None:
+    # _canonicalise reads ultralytics.__version__; the CI yolov10 job
+    # installs ultralytics --no-deps, so its cv2 dependency is absent.
+    pytest.importorskip("ultralytics")
+    from mdv6_yolov10.exporter import _canonicalise
+
+    def props_for(input_mode: str) -> dict[str, str]:
+        model = onnx.helper.make_model(
+            onnx.helper.make_graph([], "g", [], [], []),
+            opset_imports=[onnx.helper.make_opsetid("", 18)],
+        )
+        _canonicalise(
+            model,
+            "MDV6-yolov10-c.pt",
+            "ab" * 32,
+            320,
+            300,
+            False,
+            input_mode=input_mode,
+        )
+        return {p.key: p.value for p in model.metadata_props}
+
+    assert props_for("uint8-nhwc")["mdv6.preproc"] == ("uint8=1,nhwc=1,denorm=1,simplify=0")
+    assert props_for("fp32-nchw")["mdv6.preproc"] == ("uint8=0,nhwc=0,denorm=0,simplify=0")

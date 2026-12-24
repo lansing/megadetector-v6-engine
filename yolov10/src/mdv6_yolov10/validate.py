@@ -21,12 +21,16 @@ from mdv6_yolov10.exporter import DEFAULT_MAX_DET, DEFAULT_OPSET
 _ALLOWED_INITIALIZER_DTYPES = {onnx.TensorProto.FLOAT, onnx.TensorProto.INT64}
 
 
-def validate_yolov10_graph(model: onnx.ModelProto, *, side: int) -> dict[str, Any]:
+def validate_yolov10_graph(
+    model: onnx.ModelProto, *, side: int, input_mode: str = "uint8-nhwc"
+) -> dict[str, Any]:
     """Validate ``model`` against the YOLOv10-C FP32 preset for ``side``.
 
     Args:
         model: A loaded ONNX model, loaded with external data disabled.
         side: Square input side the graph was exported for.
+        input_mode: ``uint8-nhwc`` (uint8 ``[1, S, S, 3]``) or ``fp32-nchw``
+            (float32 ``[1, 3, S, S]``).
 
     Returns:
         A summary dict with input/output signatures and counts, for logging
@@ -56,7 +60,12 @@ def validate_yolov10_graph(model: onnx.ModelProto, *, side: int) -> dict[str, An
     graph = model.graph
     if len(graph.input) != 1:
         raise VerificationError(f"expected exactly 1 graph input, got {len(graph.input)}")
-    _check_io(graph.input[0], onnx.TensorProto.UINT8, [1, side, side, 3], "input")
+    if input_mode == "uint8-nhwc":
+        _check_io(graph.input[0], onnx.TensorProto.UINT8, [1, side, side, 3], "input")
+    elif input_mode == "fp32-nchw":
+        _check_io(graph.input[0], onnx.TensorProto.FLOAT, [1, 3, side, side], "input")
+    else:
+        raise VerificationError(f"unsupported input mode {input_mode!r}")
     if len(graph.output) != 1:
         raise VerificationError(f"expected exactly 1 graph output, got {len(graph.output)}")
     _check_io(graph.output[0], onnx.TensorProto.FLOAT, [1, DEFAULT_MAX_DET, 6], "output")
@@ -78,11 +87,14 @@ def validate_yolov10_graph(model: onnx.ModelProto, *, side: int) -> dict[str, An
     if not has_float32:
         raise VerificationError("graph has no float32 initializers")
 
+    input_dtype = "uint8" if input_mode == "uint8-nhwc" else "float32"
+    input_shape = [1, side, side, 3] if input_mode == "uint8-nhwc" else [1, 3, side, side]
     return {
         "input": {
             "name": graph.input[0].name,
-            "dtype": "uint8",
-            "shape": [1, side, side, 3],
+            "dtype": input_dtype,
+            "shape": input_shape,
+            "mode": input_mode,
         },
         "output": {
             "name": graph.output[0].name,

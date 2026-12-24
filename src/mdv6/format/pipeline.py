@@ -22,7 +22,7 @@ import onnx
 from mdv6.errors import UsageError, VerificationError
 from mdv6.fetch import sha256_file
 from mdv6.format.check import check_format
-from mdv6.format.converters import FORMAT_CHOICES, dtype_name, looks_formatted
+from mdv6.format.converters import FORMAT_CHOICES, dtype_name, input_dtype_name, looks_formatted
 from mdv6.format.families import ADAPTERS, identify_family
 from mdv6.format.input import InputTransform, nchw_dims, prepend
 from mdv6.registry import model_keys
@@ -118,20 +118,33 @@ def format_graph(
         )
 
     family_name = identify_family(model, family)
+    if family_name == "yolov10" and transform.enabled:
+        raise UsageError(
+            "yolov10 graphs already carry their input preset (uint8-nhwc or fp32-nchw); "
+            "input transforms apply to raw float graphs only"
+        )
     if len(model.graph.input) != 1:
         raise UsageError(f"expected one graph input, found {len(model.graph.input)}")
     raw_input = model.graph.input[0]
     base_dims = nchw_dims(raw_input)
-    elem_type = raw_input.type.tensor_type.elem_type
-    if elem_type == onnx.TensorProto.UINT8:
-        raise UsageError(
-            f"{input_path.name} already has a uint8 input; the canonical graph to wrap "
-            "is the float32 export from 'mdv6 export' or the raw graph from 'mdv6 quantize'"
-        )
-    try:
-        dtype = dtype_name(elem_type)
-    except ValueError as exc:
-        raise UsageError(str(exc)) from exc
+    if family_name == "yolov10":
+        # The yolov10 contract is defined by its det output; the input may
+        # already be uint8 NHWC or float32 NCHW.
+        try:
+            dtype = dtype_name(model.graph.output[0].type.tensor_type.elem_type)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from exc
+    else:
+        elem_type = raw_input.type.tensor_type.elem_type
+        if elem_type == onnx.TensorProto.UINT8:
+            raise UsageError(
+                f"{input_path.name} already has a uint8 input; the canonical graph to wrap "
+                "is the float32 export from 'mdv6 export' or the raw graph from 'mdv6 quantize'"
+            )
+        try:
+            dtype = dtype_name(elem_type)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from exc
 
     q_before = sum(1 for node in model.graph.node if node.op_type == "QuantizeLinear")
     dq_before = sum(1 for node in model.graph.node if node.op_type == "DequantizeLinear")
@@ -156,6 +169,7 @@ def format_graph(
         converted,
         format_name=format_name,
         dtype=dtype,
+        family=family_name,
         model_key=infer_model(input_path),
         quantized=q_before > 0,
         q_before=q_before,
@@ -177,7 +191,13 @@ def format_graph(
     dq = sum(1 for node in converted.graph.node if node.op_type == "DequantizeLinear")
     graph_input = converted.graph.input[0]
     input_shape = [dim.dim_value for dim in graph_input.type.tensor_type.shape.dim]
-    input_dtype = transform.input_dtype(dtype)
+    # Report the actual input of the converted graph, not the converter
+    # dtype: yolov10 disables input transforms, so its input stays
+    # whatever the export used (uint8 NHWC or float32 NCHW).
+    try:
+        input_dtype = input_dtype_name(graph_input.type.tensor_type.elem_type)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
     sidecar = target.with_name(target.name + ".json")
     payload = {
         "format": FORMAT_VERSION,

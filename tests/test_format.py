@@ -576,3 +576,90 @@ def test_wrapped_raw_format_passes_the_gate(tmp_path: Path) -> None:
         )
         == []
     )
+
+
+def _yolov10_det_graph(side: int = 320, *, uint8: bool = True) -> onnx.ModelProto:
+    """Minimal yolov10 det graph: input -> Constant [1,300,6] output."""
+    if uint8:
+        inp = helper.make_tensor_value_info("images", TensorProto.UINT8, [1, side, side, 3])
+    else:
+        inp = helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 3, side, side])
+    # Ultralytics names the det output "output0"; "det" would look formatted.
+    graph = helper.make_graph(
+        [
+            helper.make_node(
+                "Constant",
+                [],
+                ["output0"],
+                value=helper.make_tensor(
+                    "output0",
+                    TensorProto.FLOAT,
+                    [1, 300, 6],
+                    np.zeros((1, 300, 6), dtype=np.float32),
+                ),
+            )
+        ],
+        "yolov10_det",
+        [inp],
+        [helper.make_tensor_value_info("output0", TensorProto.FLOAT, [1, 300, 6])],
+    )
+    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", 18)])
+
+
+def test_yolov10_det_graph_is_identified() -> None:
+    assert identify_family(_yolov10_det_graph()) == "yolov10"
+    assert identify_family(_yolov10_det_graph(uint8=False)) == "yolov10"
+
+
+def test_yolov10_v9_format_produces_expected_output(tmp_path: Path) -> None:
+    src = tmp_path / "det.onnx"
+    onnx.save(_yolov10_det_graph(), str(src))
+    result = format_graph(src, "v9", family="yolov10", output=tmp_path / "v9.onnx")
+    assert result.format_name == "v9"
+    model = onnx.load(str(result.output))
+    outputs = [
+        (o.name, [d.dim_value for d in o.type.tensor_type.shape.dim]) for o in model.graph.output
+    ]
+    assert outputs == [("v9", [1, 7, 300])]
+    session = ort.InferenceSession(str(result.output), providers=["CPUExecutionProvider"])
+    out = session.run(None, {"images": np.zeros((1, 320, 320, 3), dtype=np.uint8)})[0]
+    assert out.shape == (1, 7, 300)
+
+
+def test_yolov10_det_is_a_noop_rejection(tmp_path: Path) -> None:
+    src = tmp_path / "det.onnx"
+    onnx.save(_yolov10_det_graph(), str(src))
+    with pytest.raises(UsageError, match="supports formats"):
+        format_graph(src, "det", family="yolov10", output=tmp_path / "out.onnx")
+
+
+def test_yolov10_input_transforms_are_rejected(tmp_path: Path) -> None:
+    src = tmp_path / "det.onnx"
+    onnx.save(_yolov10_det_graph(uint8=False), str(src))
+    with pytest.raises(UsageError, match="input preset"):
+        format_graph(
+            src,
+            "v9",
+            family="yolov10",
+            output=tmp_path / "out.onnx",
+            transform=InputTransform(uint8=True),
+        )
+
+
+def test_yolov10_v9_sidecar_reports_actual_input_dtype(tmp_path: Path) -> None:
+    import json
+
+    for uint8, expected_dtype, expected_shape in (
+        (True, "uint8", [1, 320, 320, 3]),
+        (False, "float32", [1, 3, 320, 320]),
+    ):
+        src = tmp_path / f"det_{'uint8' if uint8 else 'nchw'}.onnx"
+        onnx.save(_yolov10_det_graph(uint8=uint8), str(src))
+        result = format_graph(
+            src, "v9", family="yolov10", output=tmp_path / f"v9_{expected_dtype}.onnx"
+        )
+        assert result.input_dtype == expected_dtype
+        assert result.input_shape == expected_shape
+        sidecar = json.loads(result.sidecar.read_text())
+        assert sidecar["graph_input"]["dtype"] == expected_dtype
+        assert sidecar["graph_input"]["shape"] == expected_shape

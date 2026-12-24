@@ -42,6 +42,7 @@ def check_format(
     *,
     format_name: str,
     dtype: str,
+    family: str = "rtdetr",
     model_key: str | None = None,
     quantized: bool = False,
     q_before: int = 0,
@@ -54,7 +55,10 @@ def check_format(
     base = list(base_dims) if base_dims is not None else list(DEFAULT_BASE_DIMS)
     problems: list[str] = []
     problems.extend(_check_outputs(model, format_name, dtype))
-    problems.extend(_check_input(model, transform, dtype, base))
+    if family == "yolov10":
+        problems.extend(_check_yolov10_input(model))
+    else:
+        problems.extend(_check_input(model, transform, dtype, base))
     problems.extend(_check_quantizers(model, format_name))
 
     if quantized:
@@ -258,4 +262,29 @@ def _check_quantizers(model: onnx.ModelProto, format_name: str) -> list[str]:
             node.name.startswith(prefix) for prefix in prefixes
         ):
             problems.append(f"quantizer under a converter node: {node.name}")
+    return problems
+
+
+def _check_yolov10_input(model: onnx.ModelProto) -> list[str]:
+    """YOLOv10 graphs keep their export input preset; gate only the contract."""
+    problems: list[str] = []
+    inputs = list(model.graph.input)
+    if len(inputs) != 1:
+        return [f"formatted graph has {len(inputs)} inputs, expected 1"]
+    value = inputs[0]
+    dims = _dims(value)
+    elem = value.type.tensor_type.elem_type
+    if elem == onnx.TensorProto.UINT8:
+        ok = len(dims) == 4 and dims[0] == 1 and dims[1] == dims[2] and dims[3] == 3
+    elif elem in (onnx.TensorProto.FLOAT, onnx.TensorProto.FLOAT16):
+        ok = len(dims) == 4 and dims[0] == 1 and dims[1] == 3 and dims[2] == dims[3]
+    else:
+        ok = False
+    if not ok or dims[1 if elem == onnx.TensorProto.UINT8 else 2] not in (320, 448, 640):
+        problems.append(
+            f"yolov10 input {dims} dtype {elem}, expected uint8 [1,S,S,3] "
+            "or float [1,3,S,S], S in 320/448/640"
+        )
+    # Preprocessor* nodes are expected in uint8-nhwc exports (they are the
+    # export's in-graph preprocessing, not a format-stage wrap).
     return problems
