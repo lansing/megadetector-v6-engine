@@ -22,7 +22,6 @@ from typing import Any
 
 from huggingface_hub import HfApi
 
-OWNER = "lansing"
 MODELS: dict[str, dict[str, Any]] = {
     "yolov10-c": {
         "arch": "mdv6-yolov10-c",
@@ -140,9 +139,9 @@ OUTPUT_CONTRACT = {
 }
 
 
-def _repo_id(model_key: str, precision: str) -> str:
+def _repo_id(model_key: str, precision: str, owner: str) -> str:
     suffix = "" if precision == "fp32" else f"-{precision}"
-    return f"{OWNER}/{MODELS[model_key]['repo_base']}{suffix}"
+    return f"{owner}/{MODELS[model_key]['repo_base']}{suffix}"
 
 
 def _sha256(path: Path) -> str:
@@ -162,9 +161,9 @@ def _git_revision() -> str:
     ).stdout.strip()
 
 
-def _card(model_key: str, precision: str, revision: str) -> str:
+def _card(model_key: str, precision: str, revision: str, owner: str) -> str:
     cfg = MODELS[model_key]
-    parent = _repo_id(model_key, "fp32")
+    parent = _repo_id(model_key, "fp32", owner)
     front = [
         "---",
         f"license: {cfg['license']}",
@@ -218,7 +217,9 @@ See `manifest.json` for per-file size/SHA-256 and validation results.
     )
 
 
-def _manifest(model_key: str, precision: str, revision: str, staged: Path) -> dict[str, Any]:
+def _manifest(
+    model_key: str, precision: str, revision: str, staged: Path, owner: str
+) -> dict[str, Any]:
     cfg = MODELS[model_key]
     files = []
     for inp in INPUTS:
@@ -236,7 +237,7 @@ def _manifest(model_key: str, precision: str, revision: str, staged: Path) -> di
                     }
                 )
     return {
-        "artifact": _repo_id(model_key, precision).split("/", 1)[1],
+        "artifact": _repo_id(model_key, precision, owner).split("/", 1)[1],
         "precision": precision,
         "opset": cfg["opset"],
         "checkpoint": {
@@ -259,11 +260,16 @@ def _manifest(model_key: str, precision: str, revision: str, staged: Path) -> di
 
 
 def stage_repo(
-    model_key: str, matrix_dir: Path, precision: str, staging_root: Path, revision: str
+    model_key: str,
+    matrix_dir: Path,
+    precision: str,
+    staging_root: Path,
+    revision: str,
+    owner: str,
 ) -> Path:
     """Copy one precision's files plus card/manifest/licenses into staging."""
     cfg = MODELS[model_key]
-    staged = staging_root / _repo_id(model_key, precision).split("/", 1)[1]
+    staged = staging_root / _repo_id(model_key, precision, owner).split("/", 1)[1]
     if staged.exists():
         shutil.rmtree(staged)
     staged.mkdir(parents=True)
@@ -280,23 +286,29 @@ def stage_repo(
     else:
         shutil.copyfile(root / "LICENSE", staged / "LICENSE")
         shutil.copyfile(root / "NOTICE", staged / "NOTICE")
-    (staged / "README.md").write_text(_card(model_key, precision, revision), encoding="utf-8")
+    (staged / "README.md").write_text(
+        _card(model_key, precision, revision, owner), encoding="utf-8"
+    )
     (staged / "manifest.json").write_text(
-        json.dumps(_manifest(model_key, precision, revision, staged), indent=1) + "\n",
+        json.dumps(_manifest(model_key, precision, revision, staged, owner), indent=1) + "\n",
         encoding="utf-8",
     )
     return staged
 
 
 def publish(
-    model_key: str, matrix_dir: Path, staging_root: Path, precisions: tuple[str, ...]
+    model_key: str,
+    matrix_dir: Path,
+    staging_root: Path,
+    precisions: tuple[str, ...],
+    owner: str,
 ) -> None:
     """Create (private, except the fp32 parent) and upload each precision repo."""
     api = HfApi()
     revision = _git_revision()
     for precision in precisions:
-        repo_id = _repo_id(model_key, precision)
-        staged = stage_repo(model_key, matrix_dir, precision, staging_root, revision)
+        repo_id = _repo_id(model_key, precision, owner)
+        staged = stage_repo(model_key, matrix_dir, precision, staging_root, revision, owner)
         try:
             api.create_repo(repo_id, repo_type="model", private=precision != "fp32", exist_ok=True)
         except Exception as exc:  # repo already exists: keep its visibility setting
@@ -331,6 +343,9 @@ def publish(
 def main() -> int:
     """Stage all requested precision repos and publish unless --dry-run."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--owner", required=True, help="Hugging Face namespace (user or org) to publish under"
+    )
     parser.add_argument("--model", default="yolov10-c", choices=list(MODELS))
     parser.add_argument("--matrix-dir", type=Path, default=Path("/tmp/hf-matrix"))
     parser.add_argument("--staging-root", type=Path, default=Path("/tmp/hf-staging"))
@@ -340,13 +355,15 @@ def main() -> int:
     if args.dry_run:
         revision = _git_revision()
         for precision in args.precisions:
-            staged = stage_repo(args.model, args.matrix_dir, precision, args.staging_root, revision)
+            staged = stage_repo(
+                args.model, args.matrix_dir, precision, args.staging_root, revision, args.owner
+            )
             print(
-                f"{_repo_id(args.model, precision)}: staged {staged} "
+                f"{_repo_id(args.model, precision, args.owner)}: staged {staged} "
                 f"({len(list(staged.glob('*.onnx')))} ONNX files)"
             )
         return 0
-    publish(args.model, args.matrix_dir, args.staging_root, tuple(args.precisions))
+    publish(args.model, args.matrix_dir, args.staging_root, tuple(args.precisions), args.owner)
     return 0
 
 
