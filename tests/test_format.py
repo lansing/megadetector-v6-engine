@@ -133,6 +133,17 @@ def test_rtdetr_signature_identified_at_other_sides(side: int) -> None:
     assert identify_family(model) == "rtdetr"
 
 
+@pytest.mark.parametrize("dims", [[1, 3, 320], [1, 3, 320, 320, 1], [1, 320, 320], [320, 320]])
+def test_rtdetr_signature_rejects_wrong_rank(dims: list[int]) -> None:
+    model = tiny_raw_graph()
+    input_info = model.graph.input[0]
+    del input_info.type.tensor_type.shape.dim[:]
+    for value in dims:
+        input_info.type.tensor_type.shape.dim.add().dim_value = value
+    with pytest.raises(UsageError, match="unrecognised graph family"):
+        identify_family(model)
+
+
 def test_rtdetr_signature_rejects_unsupported_side() -> None:
     model = tiny_raw_graph()
     model.graph.input[0].type.tensor_type.shape.dim[2].dim_value = 224

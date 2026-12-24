@@ -165,3 +165,42 @@ def test_cli_format_frigate_writes_a_v9_uint8_nhwc_graph(tmp_path: Path) -> None
     assert value.type.tensor_type.elem_type == onnx.TensorProto.UINT8
     assert [dim.dim_value for dim in value.type.tensor_type.shape.dim] == [1, 640, 640, 3]
     assert out.with_name(out.name + ".json").exists()
+
+
+def _input_only_model(tmp_path: Path, name: str, dims: list[int]) -> Path:
+    import onnx
+    from onnx import TensorProto, helper
+
+    graph = helper.make_graph(
+        [helper.make_node("Identity", ["images"], ["out"], name="copy")],
+        "in",
+        [helper.make_tensor_value_info("images", TensorProto.FLOAT, dims)],
+        [helper.make_tensor_value_info("out", TensorProto.FLOAT, dims)],
+    )
+    path = tmp_path / name
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 18)]), str(path))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("dims", "expected"),
+    [
+        ([1, 3, 320, 320], 320),
+        ([1, 3, 448, 448], 448),
+        ([1, 448, 448, 3], 448),
+        ([1, 3, 640, 640], 640),
+    ],
+)
+def test_graph_input_side_reads_nchw_and_nhwc(
+    tmp_path: Path, dims: list[int], expected: int
+) -> None:
+    from mdv6.cli import _graph_input_side
+
+    assert _graph_input_side(_input_only_model(tmp_path, "m.onnx", dims)) == expected
+
+
+def test_graph_input_side_rejects_unsupported_side(tmp_path: Path) -> None:
+    from mdv6.cli import _graph_input_side
+
+    with pytest.raises(UsageError, match="unsupported input side"):
+        _graph_input_side(_input_only_model(tmp_path, "m.onnx", [1, 3, 224, 224]))

@@ -318,10 +318,16 @@ def _cmd_export(args: argparse.Namespace) -> int:
         verdict = f"contract: {contract['node_count']} nodes, matches reference"
     else:
         contract = capture(proto)
-        verdict = (
-            f"contract: {contract['node_count']} nodes "
-            "(fp16; the reference gate applies to the fp32 graph)"
-        )
+        if args.precision == "fp16":
+            verdict = (
+                f"contract: {contract['node_count']} nodes "
+                "(fp16; the reference gate applies to the fp32 graph)"
+            )
+        else:
+            verdict = (
+                f"contract: {contract['node_count']} nodes "
+                f"(fp32 at side {side}; the reference gate applies to the 640 graph)"
+            )
     sidecar = output.with_name(output.stem + ".contract.json")
     sidecar.write_text(to_json(contract), encoding="utf-8")
 
@@ -684,10 +690,32 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {spec.key}' first"
         )
     images = _collect_images(args.image_dir, args.images)
-    model = build_deployed_model(spec.key, checkpoint)
-    report = run_parity(model, args.onnx, images, confidence=args.confidence)
+    side = _graph_input_side(args.onnx)
+    model = build_deployed_model(spec.key, checkpoint, input_size=side)
+    report = run_parity(model, args.onnx, images, confidence=args.confidence, input_size=side)
     print(format_report(report))
     return int(ExitCode.OK) if report.ok else int(ExitCode.VERIFICATION)
+
+
+def _graph_input_side(onnx_path: Path) -> int:
+    """Square input side of a static graph, from its NCHW or NHWC input."""
+    import onnx
+
+    model = onnx.load(str(onnx_path))
+    if len(model.graph.input) != 1:
+        raise UsageError(f"{onnx_path.name}: expected one graph input")
+    dims = [dim.dim_value for dim in model.graph.input[0].type.tensor_type.shape.dim]
+    if len(dims) != 4 or dims[0] != 1:
+        raise UsageError(f"{onnx_path.name}: expected a static [1, ...] input, got {dims}")
+    if dims[1] == 3 and dims[2] == dims[3]:
+        side = dims[2]  # NCHW
+    elif dims[3] == 3 and dims[1] == dims[2]:
+        side = dims[1]  # NHWC
+    else:
+        raise UsageError(f"{onnx_path.name}: unrecognised input shape {dims}")
+    if side not in (320, 448, 640):
+        raise UsageError(f"{onnx_path.name}: unsupported input side {side}")
+    return side
 
 
 def _model_from_filename(name: str) -> str | None:

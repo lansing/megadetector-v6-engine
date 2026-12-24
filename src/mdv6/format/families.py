@@ -53,13 +53,10 @@ class RTDETRAdapter:
         if outputs != [("pred_logits", [1, 300, 3]), ("pred_boxes", [1, 300, 4])]:
             return False
         inputs = [(value.name, _dims(value)) for value in model.graph.input]
-        return (
-            len(inputs) == 1
-            and inputs[0][1][0] == 1
-            and inputs[0][1][1] == 3
-            and inputs[0][1][2] == inputs[0][1][3]
-            and inputs[0][1][2] in self.sides
-        )
+        if len(inputs) != 1 or len(inputs[0][1]) != 4:
+            return False
+        dims = inputs[0][1]
+        return dims[0] == 1 and dims[1] == 3 and dims[2] == dims[3] and dims[2] in self.sides
 
     def convert(
         self,
