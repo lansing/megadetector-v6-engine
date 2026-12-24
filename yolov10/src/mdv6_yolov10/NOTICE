@@ -1,0 +1,4 @@
+ONNX exports in this repository were produced by mdv6-yolov10 (AGPL-3.0)
+from the MDV6-yolov10-c checkpoint, an AGPL-3.0 release of MegaDetector v6
+(https://github.com/microsoft/megadetector). Conversion code:
+https://github.com/lansing/megadetector-v6-engine (yolov10/).

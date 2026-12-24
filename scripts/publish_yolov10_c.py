@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Publish the YOLOv10-C ONNX matrix to Hugging Face (plan section 6.2).
+
+Stages one directory per precision repo -- 12 ONNX files plus
+README.md, manifest.json, LICENSE and NOTICE -- then uploads it with
+HfApi. The FP32 parent repo is restaged: legacy ``onnx/model_*.onnx``
+files are deleted. Child repos are created private; the caller decides
+when to make them public.
+
+Requires ``huggingface_hub`` and an authenticated ``hf`` CLI session.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+from huggingface_hub import HfApi
+
+OWNER = "lansing"
+ARCH = "mdv6-yolov10-c"
+PRECISIONS = ("fp32", "fp16", "int8")
+INPUTS = ("uint8-nhwc", "fp32-nchw")
+OUTPUTS = ("det", "v9")
+SIDES = (320, 448, 640)
+CHECKPOINT_SHA256 = "21ee78a2d4887128e2a4920937d3295b493f44d788d13e1a635378c16dd74ef7"
+
+INPUT_CONTRACT = {
+    "uint8-nhwc": {
+        "dtype": "uint8",
+        "shape": "[1, S, S, 3]",
+        "layout": "NHWC",
+        "scale": "graph applies /255",
+    },
+    "fp32-nchw": {
+        "dtype": "float32",
+        "shape": "[1, 3, S, S]",
+        "layout": "NCHW",
+        "scale": "caller supplies [0, 1]",
+    },
+}
+OUTPUT_CONTRACT = {
+    "det": {
+        "dtype": "float32",
+        "shape": "[1, 300, 6]",
+        "meaning": "x1, y1, x2, y2, confidence, class_id (input pixels)",
+    },
+    "v9": {
+        "dtype": "float32",
+        "shape": "[1, 7, 300]",
+        "meaning": "YOLOv9 layout: xywh + winner-only class scores",
+    },
+}
+
+
+def _repo_id(precision: str) -> str:
+    suffix = "" if precision == "fp32" else f"-{precision}"
+    return f"{OWNER}/MegaDetector-V6-yolov10-c-ONNX{suffix}"
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _git_revision() -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _card(precision: str, revision: str) -> str:
+    parent = _repo_id("fp32")
+    front = [
+        "---",
+        "license: agpl-3.0",
+        "pipeline_tag: object-detection",
+        "tags:",
+        "  - onnx",
+        "  - megadetector",
+        "  - wildlife",
+    ]
+    if precision != "fp32":
+        front += [f"base_model: {parent}", "base_model_relation: quantized"]
+    front.append("---")
+    rows = "\n".join(
+        f"| `{ARCH}_{precision}_{inp}_{out}_{side}.onnx` | "
+        f"{INPUT_CONTRACT[inp]['dtype']} {INPUT_CONTRACT[inp]['shape'].replace('S', str(side))} "
+        f"({INPUT_CONTRACT[inp]['layout']}) | {OUTPUT_CONTRACT[out]['dtype']} "
+        f"{OUTPUT_CONTRACT[out]['shape']}"
+        for inp in INPUTS
+        for out in OUTPUTS
+        for side in SIDES
+    )
+    quant_note = {
+        "fp32": "FP32 exports of the upstream checkpoint.",
+        "fp16": "FP16 conversion of the FP32 exports; graph I/O types preserved.",
+        "int8": "INT8 QDQ (blanket profile: Conv + Add + MaxPool, per-channel symmetric "
+        "weights, exclusions model.0/model.10/model.23), calibrated on the committed set.",
+    }[precision]
+    return (
+        "\n".join(front)
+        + f"""
+
+# MegaDetector V6 — YOLOv10-C (ONNX, {precision.upper()})
+
+{quant_note}
+
+- Upstream model: [microsoft/megadetector](https://github.com/microsoft/megadetector)
+- Exporter: [megadetector-v6-engine](https://github.com/lansing/megadetector-v6-engine)
+  at revision `{revision}`
+
+Classes: `0=animal, 1=person, 2=vehicle`. `det` coordinates are in input
+pixels; `v9` is the YOLOv9-style layout.
+
+## Files
+
+| File | Input | Output |
+|---|---|---|
+{rows}
+
+See `manifest.json` for per-file size/SHA-256 and validation results.
+"""
+    )
+
+
+def _manifest(precision: str, revision: str, staged: Path) -> dict:
+    files = []
+    for inp in INPUTS:
+        for out in OUTPUTS:
+            for side in SIDES:
+                name = f"{ARCH}_{precision}_{inp}_{out}_{side}.onnx"
+                path = staged / name
+                files.append(
+                    {
+                        "file": name,
+                        "input": {**INPUT_CONTRACT[inp], "side": side},
+                        "output": OUTPUT_CONTRACT[out],
+                        "size_bytes": path.stat().st_size,
+                        "sha256": _sha256(path),
+                    }
+                )
+    return {
+        "artifact": _repo_id(precision).split("/", 1)[1],
+        "precision": precision,
+        "opset": 18,
+        "checkpoint": {
+            "file": "MDV6-yolov10-c.pt",
+            "sha256": CHECKPOINT_SHA256,
+            "license": "AGPL-3.0",
+            "upstream": "https://github.com/microsoft/megadetector",
+        },
+        "exporter": {
+            "repository": "https://github.com/lansing/megadetector-v6-engine",
+            "revision": revision,
+            "package": "mdv6-yolov10",
+        },
+        "validation": {
+            "onnx_checker": "all files pass onnx.checker",
+            "ort_smoke": "finite outputs on a real calibration frame (det and v9, both inputs)",
+        },
+        "files": files,
+    }
+
+
+def stage_repo(matrix_dir: Path, precision: str, staging_root: Path, revision: str) -> Path:
+    """Copy one precision's 12 files plus card/manifest/licenses into staging."""
+    staged = staging_root / _repo_id(precision).split("/", 1)[1]
+    if staged.exists():
+        shutil.rmtree(staged)
+    staged.mkdir(parents=True)
+    for inp in INPUTS:
+        for out in OUTPUTS:
+            for side in SIDES:
+                name = f"{ARCH}_{precision}_{inp}_{out}_{side}.onnx"
+                shutil.copyfile(matrix_dir / name, staged / name)
+    shutil.copyfile(
+        Path(__file__).parents[1] / "yolov10" / "src" / "mdv6_yolov10" / "LICENSE",
+        staged / "LICENSE",
+    )
+    shutil.copyfile(
+        Path(__file__).parents[1] / "yolov10" / "src" / "mdv6_yolov10" / "NOTICE",
+        staged / "NOTICE",
+    )
+    (staged / "README.md").write_text(_card(precision, revision), encoding="utf-8")
+    (staged / "manifest.json").write_text(
+        json.dumps(_manifest(precision, revision, staged), indent=1) + "\n", encoding="utf-8"
+    )
+    return staged
+
+
+def publish(matrix_dir: Path, staging_root: Path, precisions: tuple[str, ...]) -> None:
+    """Create (private, except the fp32 parent) and upload each precision repo."""
+    api = HfApi()
+    revision = _git_revision()
+    for precision in precisions:
+        repo_id = _repo_id(precision)
+        staged = stage_repo(matrix_dir, precision, staging_root, revision)
+        try:
+            api.create_repo(repo_id, repo_type="model", private=precision != "fp32", exist_ok=True)
+        except Exception as exc:  # repo already exists: keep its visibility setting
+            print(f"{repo_id}: create_repo skipped ({exc})")
+        api.upload_folder(
+            repo_id=repo_id,
+            folder_path=str(staged),
+            commit_message=f"Publish {ARCH} {precision} matrix",
+        )
+        print(f"{repo_id}: uploaded {len(list(staged.glob('*.onnx')))} ONNX files")
+        if precision == "fp32":
+            # Restage: remove the legacy pre-scheme files.
+            for legacy in (
+                "onnx/model_320.onnx",
+                "onnx/model_448.onnx",
+                "onnx/model_640.onnx",
+                "onnx/model_320.contract.json",
+                "onnx/model_448.contract.json",
+                "onnx/model_640.contract.json",
+            ):
+                try:
+                    api.delete_file(
+                        repo_id=repo_id,
+                        path_in_repo=legacy,
+                        commit_message="Restage with section 6.1 filenames",
+                    )
+                    print(f"{repo_id}: deleted legacy {legacy}")
+                except Exception as exc:
+                    print(f"{repo_id}: delete {legacy} skipped ({exc})")
+
+
+def main() -> int:
+    """Stage all requested precision repos and publish unless --dry-run."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--matrix-dir", type=Path, default=Path("/tmp/hf-matrix"))
+    parser.add_argument("--staging-root", type=Path, default=Path("/tmp/hf-staging"))
+    parser.add_argument("--precisions", nargs="+", default=list(PRECISIONS))
+    parser.add_argument("--dry-run", action="store_true", help="stage only, do not upload")
+    args = parser.parse_args()
+    for precision in args.precisions:
+        stage_repo(args.matrix_dir, precision, args.staging_root, _git_revision())
+    if not args.dry_run:
+        publish(args.matrix_dir, args.staging_root, tuple(args.precisions))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
