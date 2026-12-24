@@ -217,6 +217,73 @@ See `manifest.json` for per-file size/SHA-256 and validation results.
     )
 
 
+_EXPECTED_OUTPUTS = {
+    "native": [("pred_logits", [1, 300, 3]), ("pred_boxes", [1, 300, 4])],
+    "det": [("det", [1, 300, 6])],
+    "v9": [("v9", [1, 7, 300])],
+}
+
+
+def _dims(value: Any) -> list[int]:
+    return [dim.dim_value for dim in value.type.tensor_type.shape.dim]
+
+
+def validate_staged_file(
+    path: Path, *, precision: str, input_mode: str, output: str, side: int
+) -> dict[str, Any]:
+    """Validate one staged artifact against its slot; raise on any mismatch.
+
+    Checks the ONNX checker, the exact input/output contract for the
+    slot, and a precision marker so a graph from the wrong precision
+    (e.g. FP32 bytes in an FP16 slot) cannot be published.
+    """
+    import onnx
+
+    try:
+        model = onnx.load(str(path), load_external_data=False)
+    except Exception as exc:
+        raise ValueError(f"{path.name}: not a loadable ONNX model ({exc})") from exc
+    onnx.checker.check_model(model)
+    graph = model.graph
+    if len(graph.input) != 1:
+        raise ValueError(f"{path.name}: expected one graph input, found {len(graph.input)}")
+    inp = graph.input[0]
+    elem = inp.type.tensor_type.elem_type
+    dims = _dims(inp)
+    if input_mode == "uint8-nhwc":
+        if elem != onnx.TensorProto.UINT8 or dims != [1, side, side, 3]:
+            raise ValueError(
+                f"{path.name}: expected uint8 [1,{side},{side},3] input, got {dims} (elem {elem})"
+            )
+    elif elem != onnx.TensorProto.FLOAT or dims != [1, 3, side, side]:
+        raise ValueError(
+            f"{path.name}: expected float32 [1,3,{side},{side}] input, got {dims} (elem {elem})"
+        )
+    got_outputs = [(value.name, _dims(value)) for value in graph.output]
+    if got_outputs != _EXPECTED_OUTPUTS[output]:
+        raise ValueError(
+            f"{path.name}: expected {output} outputs {_EXPECTED_OUTPUTS[output]}, got {got_outputs}"
+        )
+    has_fp16 = any(init.data_type == onnx.TensorProto.FLOAT16 for init in graph.initializer) or any(
+        node.op_type == "Cast"
+        and any(attr.name == "to" and attr.i == onnx.TensorProto.FLOAT16 for attr in node.attribute)
+        for node in graph.node
+    )
+    has_qdq = any(node.op_type == "QuantizeLinear" for node in graph.node)
+    if precision == "fp32" and (has_fp16 or has_qdq):
+        raise ValueError(f"{path.name}: FP32 slot contains FP16/QDQ markers")
+    if precision == "fp16" and not has_fp16:
+        raise ValueError(f"{path.name}: FP16 slot has no FP16 initializers or casts")
+    if precision == "int8" and not has_qdq:
+        raise ValueError(f"{path.name}: INT8 slot has no QuantizeLinear nodes")
+    return {
+        "checker": "pass",
+        "input": f"{INPUT_CONTRACT[input_mode]['dtype']} {dims}",
+        "output": output,
+        "precision_marker": "fp16" if has_fp16 else ("qdq" if has_qdq else "fp32"),
+    }
+
+
 def _manifest(
     model_key: str, precision: str, revision: str, staged: Path, owner: str
 ) -> dict[str, Any]:
@@ -234,6 +301,9 @@ def _manifest(
                         "output": OUTPUT_CONTRACT[out],
                         "size_bytes": path.stat().st_size,
                         "sha256": _sha256(path),
+                        "validation": validate_staged_file(
+                            path, precision=precision, input_mode=inp, output=out, side=side
+                        ),
                     }
                 )
     return {
@@ -252,8 +322,10 @@ def _manifest(
             "package": cfg["package"] or "mdv6",
         },
         "validation": {
-            "onnx_checker": "all files pass onnx.checker",
-            "ort_smoke": "finite outputs on a real calibration frame",
+            "staged_checks": "onnx.checker, input/output contract, and precision "
+            "markers (per-file records in files[].validation)",
+            "validated_by_revision": revision,
+            "ort_smoke": "not run by the publisher",
         },
         "files": files,
     }
@@ -296,23 +368,46 @@ def stage_repo(
     return staged
 
 
+def _ensure_private_repo(api: HfApi, repo_id: str, *, allow_public_restage: bool) -> None:
+    """Create ``repo_id`` privately and abort unless it verifies private.
+
+    ``exist_ok=True`` keeps an existing repo's visibility, so creation
+    success proves nothing: re-read the repo and refuse to upload to a
+    public target unless the caller explicitly approved restaging it.
+    """
+    try:
+        api.create_repo(repo_id, repo_type="model", private=True, exist_ok=True)
+    except Exception as exc:
+        # Creation may have failed because the repo already exists; only
+        # proceed if visibility can be re-verified below.
+        print(f"{repo_id}: create_repo raised ({exc}); verifying visibility")
+    try:
+        info = api.repo_info(repo_id)
+    except Exception as exc:
+        raise RuntimeError(f"{repo_id}: cannot verify repo visibility; aborting") from exc
+    if not info.private and not allow_public_restage:
+        raise RuntimeError(
+            f"{repo_id} is public; refusing to upload without "
+            "--allow-public-restage (new repos are created private)"
+        )
+
+
 def publish(
     model_key: str,
     matrix_dir: Path,
     staging_root: Path,
     precisions: tuple[str, ...],
     owner: str,
+    *,
+    allow_public_restage: bool = False,
 ) -> None:
-    """Create (private, except the fp32 parent) and upload each precision repo."""
+    """Create every precision repo privately and upload each (see _ensure_private_repo)."""
     api = HfApi()
     revision = _git_revision()
     for precision in precisions:
         repo_id = _repo_id(model_key, precision, owner)
         staged = stage_repo(model_key, matrix_dir, precision, staging_root, revision, owner)
-        try:
-            api.create_repo(repo_id, repo_type="model", private=precision != "fp32", exist_ok=True)
-        except Exception as exc:  # repo already exists: keep its visibility setting
-            print(f"{repo_id}: create_repo skipped ({exc})")
+        _ensure_private_repo(api, repo_id, allow_public_restage=allow_public_restage)
         api.upload_folder(
             repo_id=repo_id,
             folder_path=str(staged),
@@ -350,6 +445,11 @@ def main() -> int:
     parser.add_argument("--matrix-dir", type=Path, default=Path("/tmp/hf-matrix"))
     parser.add_argument("--staging-root", type=Path, default=Path("/tmp/hf-staging"))
     parser.add_argument("--precisions", nargs="+", default=list(PRECISIONS))
+    parser.add_argument(
+        "--allow-public-restage",
+        action="store_true",
+        help="permit uploading to an already-public repo (new repos are always created private)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="stage only, do not upload")
     args = parser.parse_args()
     if args.dry_run:
@@ -363,7 +463,14 @@ def main() -> int:
                 f"({len(list(staged.glob('*.onnx')))} ONNX files)"
             )
         return 0
-    publish(args.model, args.matrix_dir, args.staging_root, tuple(args.precisions), args.owner)
+    publish(
+        args.model,
+        args.matrix_dir,
+        args.staging_root,
+        tuple(args.precisions),
+        args.owner,
+        allow_public_restage=args.allow_public_restage,
+    )
     return 0
 
 
