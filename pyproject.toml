@@ -9,7 +9,7 @@ description = "Reproducible export of MegaDetector v6 models to ONNX and TensorR
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 license = { text = "Apache-2.0" }
-authors = [{ name = "Max" }]
+authors = [{ name = "Max Lansing" }]
 keywords = ["megadetector", "onnx", "tensorrt", "quantization", "wildlife", "camera-trap"]
 classifiers = [
   "Development Status :: 3 - Alpha",

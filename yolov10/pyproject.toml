@@ -12,7 +12,7 @@ requires-python = ">=3.11,<3.12"
 # the Apache-2.0 mdv6 core package; the two are distributed separately so an
 # Apache-only install never ships YOLOv10 code or Ultralytics.
 license = { text = "AGPL-3.0-or-later" }
-authors = [{ name = "Max" }]
+authors = [{ name = "Max Lansing" }]
 keywords = ["megadetector", "onnx", "yolov10", "wildlife", "camera-trap"]
 classifiers = [
   "Development Status :: 3 - Alpha",
