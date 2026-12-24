@@ -100,4 +100,7 @@ mdv6 = { path = "..", editable = true }
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
-addopts = "-q --strict-markers --strict-config"
+addopts = "-q --strict-markers --strict-config -m \"not acceptance\""
+markers = [
+    "acceptance: full checkpoint-backed exports; excluded from the default run, run in CI only",
+]
