@@ -631,3 +631,22 @@ def test_yolov10_input_transforms_are_rejected(tmp_path: Path) -> None:
             src, "v9", family="yolov10", output=tmp_path / "out.onnx",
             transform=InputTransform(uint8=True),
         )
+
+
+def test_yolov10_v9_sidecar_reports_actual_input_dtype(tmp_path: Path) -> None:
+    import json
+
+    for uint8, expected_dtype, expected_shape in (
+        (True, "uint8", [1, 320, 320, 3]),
+        (False, "float32", [1, 3, 320, 320]),
+    ):
+        src = tmp_path / f"det_{'uint8' if uint8 else 'nchw'}.onnx"
+        onnx.save(_yolov10_det_graph(uint8=uint8), str(src))
+        result = format_graph(
+            src, "v9", family="yolov10", output=tmp_path / f"v9_{expected_dtype}.onnx"
+        )
+        assert result.input_dtype == expected_dtype
+        assert result.input_shape == expected_shape
+        sidecar = json.loads(result.sidecar.read_text())
+        assert sidecar["graph_input"]["dtype"] == expected_dtype
+        assert sidecar["graph_input"]["shape"] == expected_shape

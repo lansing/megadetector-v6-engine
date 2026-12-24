@@ -207,6 +207,7 @@ def test_merge_preserves_prefixes(tmp_path: Path) -> None:
 
 
 @_needs_checkpoint()
+@pytest.mark.acceptance
 def test_end_to_end_export_320(tmp_path: Path) -> None:
     """Real export, only when the checkpoint and AGPL extra are present."""
     pytest.importorskip("ultralytics")
@@ -284,6 +285,7 @@ def test_truncated_checkpoint_is_rejected_before_loading(
 
 
 @_needs_checkpoint()
+@pytest.mark.acceptance
 def test_failed_validation_preserves_existing_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -315,6 +317,7 @@ def test_failed_validation_preserves_existing_output(
 
 
 @_needs_checkpoint()
+@pytest.mark.acceptance
 def test_failed_simplification_is_an_export_failure(tmp_path: Path) -> None:
     pytest.importorskip("ultralytics")
     import onnxslim
@@ -337,6 +340,7 @@ def test_failed_simplification_is_an_export_failure(tmp_path: Path) -> None:
 
 
 @_needs_checkpoint()
+@pytest.mark.acceptance
 def test_export_does_not_write_next_to_the_checkpoint(tmp_path: Path) -> None:
     """The checkpoint directory stays untouched, even read-only."""
     pytest.importorskip("ultralytics")
@@ -360,3 +364,25 @@ def test_export_does_not_write_next_to_the_checkpoint(tmp_path: Path) -> None:
         cache.chmod(0o755)
     assert sentinel.read_bytes() == b"sentinel"
     assert sorted(p.name for p in cache.iterdir()) == sorted([checkpoint.name, sentinel.name])
+
+
+def test_canonicalise_preproc_flags_follow_preset() -> None:
+    from mdv6_yolov10.exporter import _canonicalise
+
+    def props_for(input_mode: str) -> dict[str, str]:
+        model = onnx.helper.make_model(
+            onnx.helper.make_graph([], "g", [], [], []),
+            opset_imports=[onnx.helper.make_opsetid("", 18)],
+        )
+        _canonicalise(
+            model, "MDV6-yolov10-c.pt", "ab" * 32, 320, 300, False,
+            input_mode=input_mode,
+        )
+        return {p.key: p.value for p in model.metadata_props}
+
+    assert props_for("uint8-nhwc")["mdv6.preproc"] == (
+        "uint8=1,nhwc=1,denorm=1,simplify=0"
+    )
+    assert props_for("fp32-nchw")["mdv6.preproc"] == (
+        "uint8=0,nhwc=0,denorm=0,simplify=0"
+    )

@@ -22,7 +22,7 @@ import onnx
 from mdv6.errors import UsageError, VerificationError
 from mdv6.fetch import sha256_file
 from mdv6.format.check import check_format
-from mdv6.format.converters import FORMAT_CHOICES, dtype_name, looks_formatted
+from mdv6.format.converters import FORMAT_CHOICES, dtype_name, input_dtype_name, looks_formatted
 from mdv6.format.families import ADAPTERS, identify_family
 from mdv6.format.input import InputTransform, nchw_dims, prepend
 from mdv6.registry import model_keys
@@ -191,7 +191,13 @@ def format_graph(
     dq = sum(1 for node in converted.graph.node if node.op_type == "DequantizeLinear")
     graph_input = converted.graph.input[0]
     input_shape = [dim.dim_value for dim in graph_input.type.tensor_type.shape.dim]
-    input_dtype = transform.input_dtype(dtype)
+    # Report the actual input of the converted graph, not the converter
+    # dtype: yolov10 disables input transforms, so its input stays
+    # whatever the export used (uint8 NHWC or float32 NCHW).
+    try:
+        input_dtype = input_dtype_name(graph_input.type.tensor_type.elem_type)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
     sidecar = target.with_name(target.name + ".json")
     payload = {
         "format": FORMAT_VERSION,

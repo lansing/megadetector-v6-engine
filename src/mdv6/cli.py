@@ -688,7 +688,10 @@ def _cmd_quantize_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
         convert_to_fp16(source, output)
         print(f"wrote {output} (fp16, graph I/O preserved)")
     else:
-        side, input_mode = _yolov10_variant_from_name(source.name)
+        # The graph is the contract: renamed exports are fine, and a
+        # filename that disagrees with the graph must not steer the
+        # calibration reader.
+        side, input_mode = _yolov10_variant_from_graph(source)
         quantize_int8(
             source, output, side=side, input_mode=input_mode, calib_dir=args.calib_dir
         )
@@ -697,15 +700,45 @@ def _cmd_quantize_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
     return int(ExitCode.OK)
 
 
-def _yolov10_variant_from_name(name: str) -> tuple[int, str]:
-    """Parse ``(side, input_mode)`` from a §6.1 filename."""
-    stem = name.removesuffix(".onnx")
-    parts = stem.split("_")
-    if len(parts) != 5 or parts[0] not in {"mdv6-yolov10-c", "mdv6-yolov10-e"}:
+def _yolov10_variant_from_graph(source: Path) -> tuple[int, str]:
+    """Derive ``(side, input_mode)`` from the single graph input.
+
+    ``uint8 [1, S, S, 3]`` is uint8-nhwc; ``float32 [1, 3, S, S]`` is
+    fp32-nchw. Anything else (dynamic dims, other dtypes or layouts) is
+    refused rather than guessed.
+    """
+    import onnx
+
+    model = onnx.load(str(source), load_external_data=False)
+    # Initializers sometimes also appear in graph.input; the contract is
+    # the single non-initializer input.
+    initializers = {t.name for t in model.graph.initializer}
+    inputs = [v for v in model.graph.input if v.name not in initializers]
+    if len(inputs) != 1:
         raise UsageError(
-            f"cannot parse side/input from {name!r}; expected "
-            "mdv6-yolov10-<c|e>_<precision>_<input>_<output>_<side>.onnx"
+            f"expected one graph input in {source.name}, found {len(inputs)}"
         )
-    if parts[2] not in ("uint8-nhwc", "fp32-nchw") or int(parts[4]) not in (320, 448, 640):
-        raise UsageError(f"unsupported variant in {name!r}")
-    return int(parts[4]), parts[2]
+    value = inputs[0].type.tensor_type
+    dims = [dim.dim_value for dim in value.shape.dim]
+    if len(dims) != 4 or any(d <= 0 for d in dims):
+        raise UsageError(f"unsupported input signature {dims} in {source.name}")
+    if (
+        value.elem_type == onnx.TensorProto.UINT8
+        and dims[0] == 1
+        and dims[3] == 3
+        and dims[1] == dims[2]
+        and dims[1] in (320, 448, 640)
+    ):
+        return dims[1], "uint8-nhwc"
+    if (
+        value.elem_type == onnx.TensorProto.FLOAT
+        and dims[0] == 1
+        and dims[1] == 3
+        and dims[2] == dims[3]
+        and dims[2] in (320, 448, 640)
+    ):
+        return dims[2], "fp32-nchw"
+    raise UsageError(
+        f"unsupported input signature dtype={value.elem_type} dims={dims} in "
+        f"{source.name}; expected uint8 [1,S,S,3] or float32 [1,3,S,S], S in 320/448/640"
+    )

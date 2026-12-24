@@ -20,6 +20,7 @@ fp32 NCHW) is preserved.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -33,7 +34,11 @@ INPUT_MODES = ("uint8-nhwc", "fp32-nchw")
 
 
 def _topological_sort(model: onnx.ModelProto) -> onnx.ModelProto:
-    """Rebuild ``model`` with nodes ordered so producers precede consumers."""
+    """Reorder ``model.graph.node`` in place so producers precede consumers.
+
+    In place, not a rebuild: reconstructing the model would drop model
+    metadata (license, checkpoint provenance) set by the exporter.
+    """
     available = {value.name for value in model.graph.input}
     available |= {init.name for init in model.graph.initializer}
     remaining = list(model.graph.node)
@@ -49,13 +54,9 @@ def _topological_sort(model: onnx.ModelProto) -> onnx.ModelProto:
         if not progressed:
             ordered.extend(remaining)  # checker will report the cycle
             break
-    graph = onnx.helper.make_graph(
-        ordered, model.graph.name, list(model.graph.input),
-        list(model.graph.output), list(model.graph.initializer),
-    )
-    rebuilt = onnx.helper.make_model(graph, opset_imports=model.opset_import)
-    rebuilt.ir_version = model.ir_version
-    return rebuilt
+    del model.graph.node[:]
+    model.graph.node.extend(ordered)
+    return model
 
 
 def convert_to_fp16(source: Path, output: Path) -> Path:
@@ -74,9 +75,29 @@ def convert_to_fp16(source: Path, output: Path) -> Path:
         onnx.checker.check_model(converted)
     except onnx.checker.ValidationError as exc:
         raise VerificationError(f"FP16 conversion failed the checker: {exc}") from exc
-    output.parent.mkdir(parents=True, exist_ok=True)
-    onnx.save(converted, str(output))
+    _atomic_save(converted, output)
     return output
+
+
+def _atomic_save(model: onnx.ModelProto, output: Path) -> None:
+    """Save ``model`` to a temp file beside ``output`` and promote it.
+
+    A failed conversion never replaces a previous artifact: the caller
+    validates before this runs, and the rename is atomic.
+    """
+    import tempfile
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{output.name}.", suffix=".tmp", dir=output.parent
+    )
+    os.close(fd)
+    try:
+        onnx.save(model, tmp_name)
+        Path(tmp_name).replace(output)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 class _CalibrationReader:
@@ -153,31 +174,45 @@ def quantize_int8(
     reader = _CalibrationReader(images, side=side, input_mode=input_mode)
     reader.set_name(input_name)
 
+    # Stage in a temp directory on the destination filesystem: a failed
+    # rewrite or validation must never replace a previous artifact, and
+    # the matrix runner must not see an unverified intermediate.
+    import shutil
+    import tempfile
+
     output.parent.mkdir(parents=True, exist_ok=True)
-    quantize_static(
-        model_input=model,
-        model_output=str(output),
-        calibration_data_reader=reader,
-        quant_format=QuantFormat.QDQ,
-        weight_type=QuantType.QInt8,
-        activation_type=QuantType.QInt8,
-        per_channel=True,
-        op_types_to_quantize=["Conv"],
-        extra_options={"ActivationSymmetric": True},
-    )
-    result = onnx.load(str(output), load_external_data=False)
-    # External data on: bias restore needs the actual fp32 bytes.
-    _restore_fp32_biases(result, onnx.load(str(source)))
-    _strip_input_quantization(result)
-    onnx.save(result, str(output))
-    q = sum(1 for node in result.graph.node if node.op_type == "QuantizeLinear")
-    dq = sum(1 for node in result.graph.node if node.op_type == "DequantizeLinear")
-    if q == 0 or dq == 0:
-        raise VerificationError(f"INT8 quantization inserted no Q/DQ nodes ({q} Q, {dq} DQ)")
+    staging = Path(tempfile.mkdtemp(prefix=f".{output.name}.", dir=output.parent))
     try:
-        onnx.checker.check_model(result)
-    except onnx.checker.ValidationError as exc:
-        raise VerificationError(f"INT8 graph failed the checker: {exc}") from exc
+        staged = staging / output.name
+        quantize_static(
+            model_input=model,
+            model_output=str(staged),
+            calibration_data_reader=reader,
+            quant_format=QuantFormat.QDQ,
+            weight_type=QuantType.QInt8,
+            activation_type=QuantType.QInt8,
+            per_channel=True,
+            op_types_to_quantize=["Conv"],
+            extra_options={"ActivationSymmetric": True},
+        )
+        result = onnx.load(str(staged), load_external_data=False)
+        # External data on: bias restore needs the actual fp32 bytes.
+        _restore_fp32_biases(result, onnx.load(str(source)))
+        _strip_input_quantization(result)
+        onnx.save(result, str(staged))
+        q = sum(1 for node in result.graph.node if node.op_type == "QuantizeLinear")
+        dq = sum(1 for node in result.graph.node if node.op_type == "DequantizeLinear")
+        if q == 0 or dq == 0:
+            raise VerificationError(
+                f"INT8 quantization inserted no Q/DQ nodes ({q} Q, {dq} DQ)"
+            )
+        try:
+            onnx.checker.check_model(result)
+        except onnx.checker.ValidationError as exc:
+            raise VerificationError(f"INT8 graph failed the checker: {exc}") from exc
+        staged.replace(output)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return output
 
 

@@ -92,3 +92,29 @@ jobs:
           uv venv --python 3.11 /tmp/smoke
           uv pip install --python /tmp/smoke/bin/python --no-index /tmp/wheels/mdv6-*.whl
           /tmp/smoke/bin/python -c "import mdv6; import importlib.util; assert importlib.util.find_spec('mdv6_yolov10') is None, 'AGPL package leaked into core wheel'"
+
+  acceptance:
+    name: acceptance (checkpoint-backed full exports)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Install core + AGPL distribution
+        run: |
+          uv sync --frozen --extra dev --extra torch
+          uv pip install --python .venv/bin/python 'ultralytics==8.4.231' 'onnxslim==0.1.90' -e ./yolov10 --no-deps
+
+      - name: Fetch checkpoints
+        run: |
+          uv run mdv6 fetch --model yolov10-c
+          uv run mdv6 fetch --model rtdetr-c
+          uv run mdv6 fetch --model rtdetr-e
+
+      - name: Acceptance tests (excluded from the default run)
+        run: uv run pytest -m acceptance -q

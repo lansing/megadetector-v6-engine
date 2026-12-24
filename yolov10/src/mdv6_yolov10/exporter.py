@@ -192,7 +192,10 @@ def export_yolov10_c(
             )
             # Merge from the (possibly simplified) in-memory base graph.
             merged = merge_onnx_models(wrapper_path, base, prefix1="Preprocessor", prefix2="YOLO")
-        _canonicalise(merged, checkpoint.name, digest, side, max_det, simplify)
+        _canonicalise(
+            merged, checkpoint.name, digest, side, max_det, simplify,
+            input_mode=input_mode,
+        )
 
         staged = job_dir / output.name
         onnx.save(merged, str(staged))
@@ -267,10 +270,19 @@ def _canonicalise(
     side: int,
     max_det: int,
     simplify: bool,
+    *,
+    input_mode: str = "uint8-nhwc",
 ) -> None:
     """Replace volatile Ultralytics metadata with deterministic provenance."""
     import ultralytics
 
+    # The preproc flags describe what the graph itself does. fp32-nchw
+    # ships the base graph unmodified: the caller supplies float32
+    # NCHW already in [0, 1].
+    if input_mode == "fp32-nchw":
+        preproc = f"uint8=0,nhwc=0,denorm=0,simplify={int(simplify)}"
+    else:
+        preproc = f"uint8=1,nhwc=1,denorm=1,simplify={int(simplify)}"
     keep = {
         prop.key: prop.value for prop in model.metadata_props if prop.key not in _CANONICAL_PROPS
     }
@@ -286,7 +298,7 @@ def _canonicalise(
         ("mdv6.exporter", f"ultralytics {ultralytics.__version__}"),
         ("mdv6.imgsz", str(side)),
         ("mdv6.max_det", str(max_det)),
-        ("mdv6.preproc", f"uint8=1,nhwc=1,denorm=1,simplify={int(simplify)}"),
+        ("mdv6.preproc", preproc),
         ("mdv6.license", "AGPL-3.0 (weights); see NOTICE"),
     ):
         entry = model.metadata_props.add()
