@@ -70,7 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         choices=[320, 448, 640],
         default=None,
-        help="square input side; required for yolov10-c, ignored for rtdetr",
+        help="square input side (yolov10 required; rtdetr defaults to 640)",
     )
     export.add_argument(
         "--input",
@@ -103,6 +103,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="bundled: committed scales (default); recompute: from the calibration set",
     )
     quantize.add_argument("--calib-dir", type=Path, default=None)
+    quantize.add_argument(
+        "--side",
+        type=int,
+        choices=[320, 448, 640],
+        default=None,
+        help="rtdetr: base graph side (defaults to 640; non-640 recomputes scales)",
+    )
     quantize.add_argument(
         "--quant-profile",
         default="blanket",
@@ -290,22 +297,37 @@ def _cmd_export(args: argparse.Namespace) -> int:
             f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {spec.key}' first"
         )
 
-    output = args.out or (
-        paths.ensure_dir(paths.artifacts_root()) / artifact_name(spec.key, args.precision)
-    )
-    model = build_deployed_model(spec.key, checkpoint)
-    export_onnx(model, output, precision=args.precision, input_size=spec.input_size)
+    side = args.side or spec.input_size
+    if side not in (320, 448, 640):
+        raise UsageError(f"rtdetr export requires --side 320|448|640; got {side}")
+    if args.out is None and side != spec.input_size:
+        output = (
+            paths.ensure_dir(paths.artifacts_root())
+            / f"{spec.key}_{args.precision}_base_{side}.onnx"
+        )
+    else:
+        output = args.out or (
+            paths.ensure_dir(paths.artifacts_root()) / artifact_name(spec.key, args.precision)
+        )
+    model = build_deployed_model(spec.key, checkpoint, input_size=side)
+    export_onnx(model, output, precision=args.precision, input_size=side)
 
     proto = onnx.load(str(output))
-    if args.precision == "fp32":
+    if args.precision == "fp32" and side == spec.input_size:
         contract = assert_contract(proto, contract_path(spec.key))
         verdict = f"contract: {contract['node_count']} nodes, matches reference"
     else:
         contract = capture(proto)
-        verdict = (
-            f"contract: {contract['node_count']} nodes "
-            "(fp16; the reference gate applies to the fp32 graph)"
-        )
+        if args.precision == "fp16":
+            verdict = (
+                f"contract: {contract['node_count']} nodes "
+                "(fp16; the reference gate applies to the fp32 graph)"
+            )
+        else:
+            verdict = (
+                f"contract: {contract['node_count']} nodes "
+                f"(fp32 at side {side}; the reference gate applies to the 640 graph)"
+            )
     sidecar = output.with_name(output.stem + ".contract.json")
     sidecar.write_text(to_json(contract), encoding="utf-8")
 
@@ -405,16 +427,32 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
         raise stage_stub(f"quantize for the {spec.family} family", stage=5)
     scheme = get_scheme(args.scheme)
 
-    base_path = paths.artifacts_root() / artifact_name(spec.key, "fp32")
+    side = getattr(args, "side", None) or spec.input_size
+    if side not in (320, 448, 640):
+        raise UsageError(f"rtdetr quantize requires --side 320|448|640; got {side}")
+    if side == spec.input_size:
+        base_path = paths.artifacts_root() / artifact_name(spec.key, "fp32")
+    else:
+        base_path = paths.artifacts_root() / f"{spec.key}_fp32_base_{side}.onnx"
     if not base_path.exists():
         raise UsageError(
             f"base ONNX not found at {base_path}; run "
-            f"'mdv6 export --model {spec.key} --precision fp32' first"
+            f"'mdv6 export --model {spec.key} --precision fp32 --side {side}' first"
         )
-    mode = "custom" if args.calib_dir is not None else args.scales
-    output = args.out or (
-        paths.ensure_dir(paths.artifacts_root()) / f"{spec.key}_{scheme.name}_int8_raw.onnx"
-    )
+    # Bundled scales are measured on the 640 base graph only.
+    effective_scales = args.scales if side == spec.input_size else "recompute"
+    if effective_scales != args.scales:
+        print(f"  note: bundled scales are 640-only; recomputing for side {side}")
+    mode = "custom" if args.calib_dir is not None else effective_scales
+    if args.out is None and side != spec.input_size:
+        output = (
+            paths.ensure_dir(paths.artifacts_root())
+            / f"{spec.key}_{scheme.name}_int8_raw_{side}.onnx"
+        )
+    else:
+        output = args.out or (
+            paths.ensure_dir(paths.artifacts_root()) / f"{spec.key}_{scheme.name}_int8_raw.onnx"
+        )
 
     result = quantize(
         model_key=spec.key,
@@ -424,6 +462,7 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
         scales=mode,
         calib_dir=args.calib_dir,
         progress=lambda line: print(f"  {line}"),
+        input_size=side,
     )
     print(f"wrote {result.output}")
     print(
@@ -651,10 +690,32 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {spec.key}' first"
         )
     images = _collect_images(args.image_dir, args.images)
-    model = build_deployed_model(spec.key, checkpoint)
-    report = run_parity(model, args.onnx, images, confidence=args.confidence)
+    side = _graph_input_side(args.onnx)
+    model = build_deployed_model(spec.key, checkpoint, input_size=side)
+    report = run_parity(model, args.onnx, images, confidence=args.confidence, input_size=side)
     print(format_report(report))
     return int(ExitCode.OK) if report.ok else int(ExitCode.VERIFICATION)
+
+
+def _graph_input_side(onnx_path: Path) -> int:
+    """Square input side of a static graph, from its NCHW or NHWC input."""
+    import onnx
+
+    model = onnx.load(str(onnx_path))
+    if len(model.graph.input) != 1:
+        raise UsageError(f"{onnx_path.name}: expected one graph input")
+    dims = [dim.dim_value for dim in model.graph.input[0].type.tensor_type.shape.dim]
+    if len(dims) != 4 or dims[0] != 1:
+        raise UsageError(f"{onnx_path.name}: expected a static [1, ...] input, got {dims}")
+    if dims[1] == 3 and dims[2] == dims[3]:
+        side = dims[2]  # NCHW
+    elif dims[3] == 3 and dims[1] == dims[2]:
+        side = dims[1]  # NHWC
+    else:
+        raise UsageError(f"{onnx_path.name}: unrecognised input shape {dims}")
+    if side not in (320, 448, 640):
+        raise UsageError(f"{onnx_path.name}: unsupported input side {side}")
+    return int(side)
 
 
 def _model_from_filename(name: str) -> str | None:

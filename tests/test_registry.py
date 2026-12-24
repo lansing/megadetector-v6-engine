@@ -13,7 +13,7 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def test_expected_models_are_registered() -> None:
-    assert model_keys() == ["rtdetr-c", "rtdetr-e", "yolov9-c", "yolov10-c"]
+    assert model_keys() == ["rtdetr-c", "rtdetr-e", "yolov9-c", "yolov10-c", "yolov10-e"]
 
 
 def test_rtdetr_variants_are_implemented_and_pinned() -> None:

@@ -96,6 +96,7 @@ def recompute_scales(
     kind: str,
     manifest_path: Path | None,
     entries: Sequence[CalibEntry],
+    input_size: int = 640,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Calibrate and build a scales artifact in memory.
 
@@ -103,7 +104,7 @@ def recompute_scales(
         ``(artifact, summary)``.
     """
     edges = plan_pairs(base_model, scheme)
-    stats = collect_stats(base_model, edges, images)
+    stats = collect_stats(base_model, edges, images, input_size=input_size)
     activation, skipped_a = activation_scale_map(stats, scheme)
     weight, skipped_w = weight_scale_map(base_model, scheme)
     artifact = build_artifact(
@@ -145,6 +146,7 @@ def quantize(
     calib_dir: Path | None = None,
     cache_dir: Path | None = None,
     progress: Callable[[str], None] | None = None,
+    input_size: int = 640,
 ) -> QuantizeResult:
     """Run the full quantize stage and write ``output`` plus its sidecar.
 
@@ -157,6 +159,8 @@ def quantize(
         calib_dir: User image directory for custom scales.
         cache_dir: Calibration cache override.
         progress: Optional line reporter.
+        input_size: Square side of the base graph; calibration images and
+            the structure gate use this resolution.
 
     Returns:
         A :class:`QuantizeResult`.
@@ -171,13 +175,18 @@ def quantize(
     base_sha = sha256_file(base_path)
 
     mode = "custom" if calib_dir is not None else scales
-    bundled: dict[str, Any] | None = None
-    try:
+    # The 640 bundled artifact is the reproducibility reference: any
+    # integrity error (bad base SHA, wrong model/scheme, malformed JSON)
+    # is fatal, never a silent fallback to recalibration. Only other
+    # sides, which have no bundled reference, may recompute freely.
+    if input_size == 640 or mode == "bundled":
         bundled = _load_bundled(model_key, scheme, base_path)
-    except UsageError:
-        if mode == "bundled":
-            raise
-        say("bundled scales absent; recomputing without an equality target")
+    else:
+        try:
+            bundled = _load_bundled(model_key, scheme, base_path)
+        except (UsageError, ValueError):
+            bundled = None
+            say("no bundled scales for this base; recomputing")
 
     if mode == "bundled":
         assert bundled is not None
@@ -210,6 +219,7 @@ def quantize(
             kind=kind,
             manifest_path=manifest_path,
             entries=entries,
+            input_size=input_size,
         )
         say(
             f"calibration: {summary['observed']} tensors observed, "
@@ -236,7 +246,7 @@ def quantize(
         weight,
         skipped_weights,
     )
-    problems = check_raw_structure(quantized, model_key, scheme)
+    problems = check_raw_structure(quantized, model_key, scheme, input_size=input_size)
     if problems:
         raise VerificationError("structural gate failed:\n  " + "\n  ".join(problems))
 
@@ -246,8 +256,11 @@ def quantize(
     q = sum(1 for node in quantized.graph.node if node.op_type == "QuantizeLinear")
     dq = sum(1 for node in quantized.graph.node if node.op_type == "DequantizeLinear")
 
+    # Deviation is only meaningful when a bundled reference was actually
+    # compared; otherwise it stays unknown rather than claiming 0.0.
     deviations: list[tuple[str, float]] = []
-    if mode == "custom" and bundled is not None:
+    compared = bundled is not None and mode != "bundled"
+    if compared and bundled is not None:
         deviations = relative_deviation(bundled["activation"], artifact["activation"])
 
     sidecar = output.with_name(output.name + ".json")
@@ -264,11 +277,12 @@ def quantize(
         "scales": {
             "kind": mode,
             "artifact": artifact_path(model_key, scheme.name).name,
+            "input_size": input_size,
             "activation_edges": len(activation),
             "weights": len(weight),
-            "bundled_identical": mode != "custom",
+            "bundled_identical": True if mode == "bundled" or compared else None,
             "max_relative_deviation": (
-                max((value for _, value in deviations), default=0.0) if mode == "custom" else 0.0
+                max((value for _, value in deviations), default=0.0) if compared else None
             ),
         },
         "calibration": calibration,

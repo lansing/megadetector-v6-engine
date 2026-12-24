@@ -45,6 +45,7 @@ class RTDETRAdapter:
 
     family: str = "rtdetr"
     supported_formats: tuple[str, ...] = FORMATS
+    sides: tuple[int, ...] = (320, 448, 640)
 
     def identify(self, model: onnx.ModelProto) -> bool:
         """Match exactly two raw outputs with the RT-DETR query/class dimensions."""
@@ -52,15 +53,29 @@ class RTDETRAdapter:
         if outputs != [("pred_logits", [1, 300, 3]), ("pred_boxes", [1, 300, 4])]:
             return False
         inputs = [(value.name, _dims(value)) for value in model.graph.input]
-        return len(inputs) == 1 and inputs[0][1] == [1, 3, 640, 640]
+        if len(inputs) != 1 or len(inputs[0][1]) != 4:
+            return False
+        dims = inputs[0][1]
+        return dims[0] == 1 and dims[1] == 3 and dims[2] == dims[3] and dims[2] in self.sides
 
-    def convert(self, model: onnx.ModelProto, format_name: str, dtype: str) -> onnx.ModelProto:
+    def convert(
+        self,
+        model: onnx.ModelProto,
+        format_name: str,
+        dtype: str,
+        *,
+        input_size: int | None = None,
+    ) -> onnx.ModelProto:
         """Merge the det converter, plus the v9 layout converter when requested."""
         if format_name not in self.supported_formats:
             raise UsageError(
                 f"rtdetr supports formats {self.supported_formats}, not {format_name!r}"
             )
-        det = merge_det(model, dtype)
+        if input_size is None:
+            dims = _dims(model.graph.input[0])
+            side: int = dims[2] if dims[1] == 3 else dims[1]  # type: ignore[assignment]
+            input_size = int(side)
+        det = merge_det(model, dtype, input_size=input_size)
         return det if format_name == "det" else append_v9_converter(det, dtype)
 
 
@@ -99,7 +114,14 @@ class YOLOv10Adapter:
             return dims[0] == 1 and dims[1] == 3 and dims[2] == dims[3] and dims[2] in self.sides
         return False
 
-    def convert(self, model: onnx.ModelProto, format_name: str, dtype: str) -> onnx.ModelProto:
+    def convert(
+        self,
+        model: onnx.ModelProto,
+        format_name: str,
+        dtype: str,
+        *,
+        input_size: int | None = None,
+    ) -> onnx.ModelProto:
         """Append the v9 converter to a det graph."""
         if format_name == "det":
             raise UsageError("yolov10 graphs are already det; only 'v9' needs conversion")
@@ -127,7 +149,14 @@ class YoloPlaceholderAdapter:
         """Never claim a graph: guessing YOLO layouts would be worse than failing."""
         return False
 
-    def convert(self, model: onnx.ModelProto, format_name: str, dtype: str) -> onnx.ModelProto:
+    def convert(
+        self,
+        model: onnx.ModelProto,
+        format_name: str,
+        dtype: str,
+        *,
+        input_size: int | None = None,
+    ) -> onnx.ModelProto:
         """Refuse with the family-specific reason."""
         raise NotImplementedYet(self.reason)
 

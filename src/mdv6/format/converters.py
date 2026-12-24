@@ -129,11 +129,15 @@ def torch_dtype(name: str) -> torch.dtype:
     raise ValueError(f"unsupported converter dtype {name!r}")
 
 
-def export_converter(path: Path, format_name: str, dtype: str) -> Path:
+def export_converter(
+    path: Path, format_name: str, dtype: str, *, input_size: int = INPUT_SIZE
+) -> Path:
     """Export one converter module to ``path`` in ``dtype``."""
     torch_dtype_ = torch_dtype(dtype)
     if format_name == "det":
-        module: nn.Module = YOLOCompatibleOutputConverter(output_dtype=torch_dtype_)
+        module: nn.Module = YOLOCompatibleOutputConverter(
+            input_size=input_size, output_dtype=torch_dtype_
+        )
         dummies: tuple[torch.Tensor, ...] = (
             torch.zeros(1, NUM_QUERIES, NUM_CLASSES, dtype=torch_dtype_),
             torch.zeros(1, NUM_QUERIES, 4, dtype=torch_dtype_),
@@ -205,13 +209,15 @@ def _rename_output(model: onnx.ModelProto, new_name: str) -> None:
     model.graph.output[0].name = new_name
 
 
-def merge_det(base_model: onnx.ModelProto, dtype: str) -> onnx.ModelProto:
+def merge_det(
+    base_model: onnx.ModelProto, dtype: str, *, input_size: int = INPUT_SIZE
+) -> onnx.ModelProto:
     """Merge the det converter onto a raw graph (fp32, fp16 or raw QDQ)."""
     descriptor, name = tempfile.mkstemp(suffix="_det_converter.onnx")
     os.close(descriptor)
     path = Path(name)
     try:
-        converter = onnx.load(str(export_converter(path, "det", dtype)))
+        converter = onnx.load(str(export_converter(path, "det", dtype, input_size=input_size)))
     finally:
         path.unlink(missing_ok=True)
     merged = onnx.compose.merge_models(

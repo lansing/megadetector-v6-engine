@@ -167,6 +167,7 @@ def postprocess(
     *,
     num_queries: int = 300,
     confidence: float = DEFAULT_CONFIDENCE,
+    input_size: int = DEFAULT_INPUT_SIZE,
 ) -> list[Detection]:
     """Convert raw outputs to detections, following the official focal-loss path.
 
@@ -175,9 +176,10 @@ def postprocess(
         boxes: ``[1, num_queries, 4]`` normalized cxcywh.
         num_queries: Top-k budget over the flattened score matrix.
         confidence: Minimum sigmoid score to keep.
+        input_size: Square input side; boxes are scaled to this pixel grid.
 
     Returns:
-        Detections sorted by confidence, boxes as pixel xyxy on the 640 grid.
+        Detections sorted by confidence, boxes as pixel xyxy on the input grid.
     """
     scores = sigmoid(np.asarray(logits, dtype=np.float32)).reshape(1, -1)
     flat_boxes = np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
@@ -192,7 +194,7 @@ def postprocess(
             continue
         query = index // NUM_CLASSES
         class_id = index % NUM_CLASSES
-        cx, cy, w, h = (float(v) * DEFAULT_INPUT_SIZE for v in flat_boxes[query])
+        cx, cy, w, h = (float(v) * input_size for v in flat_boxes[query])
         detections.append(
             Detection(
                 class_id=class_id,
@@ -297,8 +299,8 @@ def run_parity(
             boxes_t = torch_out["pred_boxes"].numpy()
             logits_o, boxes_o = session.run(None, {input_name: graph_pixels})
 
-            det_t = postprocess(logits_t, boxes_t, confidence=confidence)
-            det_o = postprocess(logits_o, boxes_o, confidence=confidence)
+            det_t = postprocess(logits_t, boxes_t, confidence=confidence, input_size=input_size)
+            det_o = postprocess(logits_o, boxes_o, confidence=confidence, input_size=input_size)
             unmatched, _, max_conf_delta, min_iou = match_detections(det_t, det_o)
 
             report.images.append(

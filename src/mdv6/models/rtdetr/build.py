@@ -124,12 +124,15 @@ def load_checkpoint(model: nn.Module, checkpoint_path: Path) -> nn.Module:
     return model
 
 
-def build_deployed_model(model_key: str, checkpoint_path: Path) -> RTDETR:
+def build_deployed_model(model_key: str, checkpoint_path: Path, *, input_size: int = 640) -> RTDETR:
     """Build, load and deploy the model for a registry key.
 
     Args:
         model_key: ``rtdetr-c`` or ``rtdetr-e``.
         checkpoint_path: Verified checkpoint in the cache.
+        input_size: Square export side. The encoder position embeddings and
+            decoder anchors are precomputed for the config's eval size
+            (640); non-640 exports rebuild both for the requested side.
 
     Returns:
         An eval-mode model with RepVgg branches fused, ready for ONNX export.
@@ -138,4 +141,11 @@ def build_deployed_model(model_key: str, checkpoint_path: Path) -> RTDETR:
     model = build_model(cfg)
     load_checkpoint(model, checkpoint_path)
     deployed = model.deploy()
+    if input_size != cfg.get("eval_spatial_size", [640, 640])[0]:
+        deployed.encoder.eval_spatial_size = [input_size, input_size]
+        deployed.encoder._reset_parameters()
+        deployed.decoder.eval_spatial_size = [input_size, input_size]
+        anchors, valid_mask = deployed.decoder._generate_anchors()
+        deployed.decoder.register_buffer("anchors", anchors)
+        deployed.decoder.register_buffer("valid_mask", valid_mask)
     return deployed

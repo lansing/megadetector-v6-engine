@@ -273,3 +273,82 @@ def test_scales_round_trip_and_deviation(tmp_path: Path) -> None:
     assert deviations[0][0] == "a"
     assert deviations[0][1] == pytest.approx(0.1)
     assert json.loads(target.read_text())["format"] == "mdv6-scales/1"
+
+
+def _tiny_base(tmp_path: Path) -> Path:
+    import onnx
+    from onnx import TensorProto, helper
+
+    graph = helper.make_graph(
+        [helper.make_node("Identity", ["images"], ["pred_logits"], name="to_logits")],
+        "tiny",
+        [helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 3, 640, 640])],
+        [helper.make_tensor_value_info("pred_logits", TensorProto.FLOAT, [1, 300, 3])],
+    )
+    path = tmp_path / "tiny_base.onnx"
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 21)]), str(path))
+    return path
+
+
+def test_640_base_sha_mismatch_is_fatal_in_recompute(tmp_path: Path) -> None:
+    """A 640 base that does not match the bundled scales must not recalibrate."""
+    from mdv6.errors import UsageError
+    from mdv6.quant.pipeline import quantize
+    from mdv6.quant.scheme import get_scheme
+
+    with pytest.raises((ValueError, UsageError), match="scales were derived"):
+        quantize(
+            model_key="rtdetr-c",
+            scheme=get_scheme("h_c"),
+            base_path=_tiny_base(tmp_path),
+            output=tmp_path / "out.onnx",
+            scales="recompute",
+            input_size=640,
+        )
+
+
+def test_unbundled_320_recompute_records_unknown_equality(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a reference, the sidecar must not claim bundled_identical."""
+    import json
+
+    import mdv6.quant.pipeline as pipeline
+    from mdv6.quant.pipeline import quantize
+    from mdv6.quant.scheme import get_scheme
+
+    fake_artifact = {
+        "activation": {},
+        "weight": {},
+        "skipped": {"weight": []},
+        "calibration": {"kind": "committed"},
+    }
+    monkeypatch.setattr(
+        pipeline,
+        "recompute_scales",
+        lambda *args, **kwargs: (
+            fake_artifact,
+            {"observed": 0, "skipped": [], "nonfinite_tensors": 0},
+        ),
+    )
+    monkeypatch.setattr(pipeline, "load_manifest", lambda: [])
+    (tmp_path / "x.jpg").write_bytes(b"not-a-jpeg")
+    monkeypatch.setattr(
+        pipeline, "cached_calibration_paths", lambda cache_dir, entries: [tmp_path / "x.jpg"]
+    )
+    monkeypatch.setattr(pipeline, "apply_qdq", lambda model, *args, **kwargs: model)
+    monkeypatch.setattr(pipeline, "check_raw_structure", lambda *args, **kwargs: [])
+
+    result = quantize(
+        model_key="rtdetr-c",
+        scheme=get_scheme("h_c"),
+        base_path=_tiny_base(tmp_path),
+        output=tmp_path / "out_320.onnx",
+        scales="recompute",
+        input_size=320,
+    )
+    sidecar = json.loads(result.sidecar.read_text())
+    assert sidecar["scales"]["bundled_identical"] is None
+    assert sidecar["scales"]["max_relative_deviation"] is None
+    assert sidecar["scales"]["input_size"] == 320
+    assert sidecar["scales"]["kind"] == "recompute"
