@@ -367,6 +367,9 @@ def test_export_does_not_write_next_to_the_checkpoint(tmp_path: Path) -> None:
 
 
 def test_canonicalise_preproc_flags_follow_preset() -> None:
+    # _canonicalise reads ultralytics.__version__; the CI yolov10 job
+    # installs ultralytics --no-deps, so its cv2 dependency is absent.
+    pytest.importorskip("ultralytics")
     from mdv6_yolov10.exporter import _canonicalise
 
     def props_for(input_mode: str) -> dict[str, str]:
