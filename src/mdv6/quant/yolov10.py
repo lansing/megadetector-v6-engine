@@ -205,10 +205,22 @@ def quantize_int8(
             onnx.checker.check_model(result)
         except onnx.checker.ValidationError as exc:
             raise VerificationError(f"INT8 graph failed the checker: {exc}") from exc
+        _stamp_profile(result, "conv")
+        onnx.save(result, str(staged))
         staged.replace(output)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return output
+
+
+def _stamp_profile(model: onnx.ModelProto, profile: str) -> None:
+    """Record the INT8 profile so matrix reuse can be keyed on it."""
+    for prop in model.metadata_props:
+        if prop.key == "mdv6.quant.profile":
+            prop.value = profile
+            return
+    entry = model.metadata_props.add()
+    entry.key, entry.value = "mdv6.quant.profile", profile
 
 
 def _restore_fp32_biases(result: onnx.ModelProto, source: onnx.ModelProto) -> None:

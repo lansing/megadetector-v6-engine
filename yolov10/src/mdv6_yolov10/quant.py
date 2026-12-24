@@ -91,9 +91,13 @@ def quantize_yolov10_int8(
     if not targets:
         raise VerificationError(f"profile {profile!r} selected no nodes to quantize")
     scales = _calibrate(model, targets, images, side=side, input_mode=input_mode)
+    replaced_weights: list[str] = []
     for target in targets:
         node = next(n for n in model.graph.node if n.name == target.name)
         _wrap_node(model, node, *scales[target.name])
+        if node.op_type == "Conv":
+            replaced_weights.append(node.input[1])
+    _drop_replaced_weights(model, replaced_weights)
 
     q = sum(1 for n in model.graph.node if n.op_type == "QuantizeLinear")
     dq = sum(1 for n in model.graph.node if n.op_type == "DequantizeLinear")
@@ -103,6 +107,7 @@ def quantize_yolov10_int8(
         onnx.checker.check_model(model)
     except onnx.checker.ValidationError as exc:
         raise VerificationError(f"blanket INT8 graph failed the checker: {exc}") from exc
+    _stamp_profile(model, profile)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{output.name}.", suffix=".tmp", dir=output.parent)
@@ -114,6 +119,31 @@ def quantize_yolov10_int8(
         Path(tmp_name).unlink(missing_ok=True)
         raise
     return output
+
+
+def _stamp_profile(model: onnx.ModelProto, profile: str) -> None:
+    """Record the INT8 profile so reuse can be keyed on it (plan §6)."""
+    for prop in model.metadata_props:
+        if prop.key == "mdv6.quant.profile":
+            prop.value = profile
+            return
+    entry = model.metadata_props.add()
+    entry.key, entry.value = "mdv6.quant.profile", profile
+
+
+def _drop_replaced_weights(model: onnx.ModelProto, names: Sequence[str]) -> None:
+    """Remove replaced FP32 weight initializers that nothing references.
+
+    A replaced weight is kept if another node still consumes it or a
+    graph output exposes it.
+    """
+    referenced = {inp for node in model.graph.node for inp in node.input}
+    referenced.update(value.name for value in model.graph.output)
+    drop = {name for name in names if name not in referenced}
+    if drop:
+        kept = [t for t in model.graph.initializer if t.name not in drop]
+        del model.graph.initializer[:]
+        model.graph.initializer.extend(kept)
 
 
 def _select_targets(model: onnx.ModelProto, op_types: Sequence[str]) -> list[onnx.NodeProto]:
@@ -162,14 +192,20 @@ def _calibrate(
     existing_outputs = {value.name for value in model.graph.output}
     observe: dict[str, tuple[list[str], str]] = {}
     extra_outputs: list[onnx.ValueInfoProto] = []
+    # Every observed tensor is fetched, whether or not it is already a
+    # graph output; existing_outputs only suppresses duplicate output
+    # declarations.
     seen: set[str] = set()
     for node in targets:
         inputs = _dynamic_inputs(node, initializers)
         observe[node.name] = (inputs, node.output[0])
         for tensor in [*inputs, node.output[0]]:
-            if tensor not in existing_outputs and tensor not in seen:
-                extra_outputs.append(helper.make_tensor_value_info(tensor, TensorProto.FLOAT, None))
+            if tensor not in seen:
                 seen.add(tensor)
+                if tensor not in existing_outputs:
+                    extra_outputs.append(
+                        helper.make_tensor_value_info(tensor, TensorProto.FLOAT, None)
+                    )
     calib_graph = helper.make_graph(
         list(model.graph.node),
         model.graph.name,
@@ -292,13 +328,22 @@ def _wrap_node(
         )
         inputs = [_qdq_pair(node.input[0], act_scale_name, zp_name, new_nodes, prefix)]
     elif node.op_type == "Add":
+        # in_scales covers only dynamic inputs (see _dynamic_inputs);
+        # constant operands pass through unchanged and do not consume
+        # a scale, so track the dynamic cursor separately from the
+        # original input position.
         inputs = []
+        dynamic = 0
         for i, inp in enumerate(node.input):
+            if inp in init_map:
+                inputs.append(inp)
+                continue
             scale_name = f"{prefix}__in{i}_scale"
             graph.initializer.append(
-                _scalar_init(scale_name, np.array(in_scales[i], dtype=np.float32))
+                _scalar_init(scale_name, np.array(in_scales[dynamic], dtype=np.float32))
             )
             inputs.append(_qdq_pair(inp, scale_name, zp_name, new_nodes, f"{prefix}__in{i}"))
+            dynamic += 1
     else:  # pragma: no cover - _select_targets only yields profile op types
         raise UsageError(f"blanket quantization does not support {node.op_type}")
 
