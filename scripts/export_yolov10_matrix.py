@@ -5,7 +5,7 @@ For each (input_mode, side) a FP32 det export is produced, then:
 
 * fp32: det + v9 (format stage)
 * fp16: det (ORT float16 conversion) + v9 (format stage from the fp16 det)
-* int8: det (QDQ, Conv only) + v9 (format stage from the int8 det)
+* int8: det (QDQ, blanket by default) + v9 (format stage from the int8 det)
 
 Output filenames follow the plan's section 6.1 template, under
 ``artifacts/`` by default. Requires the AGPL ``mdv6-yolov10`` distribution
@@ -32,14 +32,44 @@ def _name(precision: str, input_mode: str, output: str, side: int) -> str:
     return f"mdv6-yolov10-c_{precision}_{input_mode}_{output}_{side}.onnx"
 
 
+def _quant_profile(path: Path) -> str | None:
+    """Stamped INT8 profile of an existing artifact, or None if unmarked."""
+    import onnx
+
+    model = onnx.load(str(path), load_external_data=False)
+    for prop in model.metadata_props:
+        if prop.key == "mdv6.quant.profile":
+            return str(prop.value)
+    return None
+
+
+def _v9_matches_source(v9: Path, det: Path) -> bool:
+    """True only if the v9 sidecar records this exact det digest."""
+    import json
+
+    sidecar = v9.with_name(v9.name + ".json")
+    if not v9.exists() or not sidecar.exists():
+        return False
+    try:
+        recorded = json.loads(sidecar.read_text())["input"]["sha256"]
+    except (KeyError, ValueError, OSError):
+        return False
+    return isinstance(recorded, str) and recorded == sha256_file(det)
+
+
 def main() -> int:
     """Generate the matrix and print a digest listing."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--sides", type=int, nargs="+", default=list(SIDES))
     parser.add_argument("--precisions", nargs="+", default=["fp32", "fp16", "int8"])
+    parser.add_argument(
+        "--quant-profile",
+        default="blanket",
+        choices=["conv", "blanket"],
+        help="int8 profile: blanket (default) or conv",
+    )
     args = parser.parse_args()
-
     spec = get_spec("yolov10-c")
     checkpoint = paths.checkpoints_dir() / spec.filename
     root = args.out_dir or paths.ensure_dir(paths.artifacts_root())
@@ -74,11 +104,31 @@ def main() -> int:
                     format_graph(fp16_det, "v9", family="yolov10", output=fp16_v9)
             if "int8" in args.precisions:
                 int8_det = root / _name("int8", input_mode, "det", side)
-                if not int8_det.exists():
-                    print(f"quantize int8 {input_mode} {side} -> {int8_det.name}")
-                    quantize_int8(det, int8_det, side=side, input_mode=input_mode)
+                # Reuse only a det stamped with the requested profile;
+                # unmarked (pre-stamping) or other-profile files are
+                # regenerated, never silently trusted.
+                reusable = int8_det.exists() and _quant_profile(int8_det) == args.quant_profile
+                det_regenerated = not reusable
+                if not reusable:
+                    print(
+                        f"quantize int8 {args.quant_profile} {input_mode} {side} -> {int8_det.name}"
+                    )
+                    if args.quant_profile == "blanket":
+                        try:
+                            from mdv6_yolov10.quant import quantize_yolov10_int8
+                        except ModuleNotFoundError as exc:
+                            raise SystemExit(
+                                "blanket int8 needs the AGPL mdv6-yolov10 "
+                                "distribution (uv pip install -e ./yolov10) "
+                                "or --quant-profile conv"
+                            ) from exc
+                        quantize_yolov10_int8(det, int8_det, side=side, input_mode=input_mode)
+                    else:
+                        quantize_int8(det, int8_det, side=side, input_mode=input_mode)
                 int8_v9 = root / _name("int8", input_mode, "v9", side)
-                if not int8_v9.exists():
+                # A v9 is valid only for the det digest its sidecar records,
+                # and never survives a det regeneration in this run.
+                if det_regenerated or not _v9_matches_source(int8_v9, int8_det):
                     print(f"format int8 {input_mode} {side} -> {int8_v9.name}")
                     format_graph(int8_det, "v9", family="yolov10", output=int8_v9)
 
