@@ -70,7 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         choices=[320, 448, 640],
         default=None,
-        help="square input side; required for yolov10-c, ignored for rtdetr",
+        help="square input side (yolov10 required; rtdetr defaults to 640)",
     )
     export.add_argument(
         "--input",
@@ -103,6 +103,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="bundled: committed scales (default); recompute: from the calibration set",
     )
     quantize.add_argument("--calib-dir", type=Path, default=None)
+    quantize.add_argument(
+        "--side",
+        type=int,
+        choices=[320, 448, 640],
+        default=None,
+        help="rtdetr: base graph side (defaults to 640; non-640 recomputes scales)",
+    )
     quantize.add_argument(
         "--quant-profile",
         default="blanket",
@@ -290,14 +297,23 @@ def _cmd_export(args: argparse.Namespace) -> int:
             f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {spec.key}' first"
         )
 
-    output = args.out or (
-        paths.ensure_dir(paths.artifacts_root()) / artifact_name(spec.key, args.precision)
-    )
-    model = build_deployed_model(spec.key, checkpoint)
-    export_onnx(model, output, precision=args.precision, input_size=spec.input_size)
+    side = args.side or spec.input_size
+    if side not in (320, 448, 640):
+        raise UsageError(f"rtdetr export requires --side 320|448|640; got {side}")
+    if args.out is None and side != spec.input_size:
+        output = (
+            paths.ensure_dir(paths.artifacts_root())
+            / f"{spec.key}_{args.precision}_base_{side}.onnx"
+        )
+    else:
+        output = args.out or (
+            paths.ensure_dir(paths.artifacts_root()) / artifact_name(spec.key, args.precision)
+        )
+    model = build_deployed_model(spec.key, checkpoint, input_size=side)
+    export_onnx(model, output, precision=args.precision, input_size=side)
 
     proto = onnx.load(str(output))
-    if args.precision == "fp32":
+    if args.precision == "fp32" and side == spec.input_size:
         contract = assert_contract(proto, contract_path(spec.key))
         verdict = f"contract: {contract['node_count']} nodes, matches reference"
     else:
@@ -405,16 +421,32 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
         raise stage_stub(f"quantize for the {spec.family} family", stage=5)
     scheme = get_scheme(args.scheme)
 
-    base_path = paths.artifacts_root() / artifact_name(spec.key, "fp32")
+    side = getattr(args, "side", None) or spec.input_size
+    if side not in (320, 448, 640):
+        raise UsageError(f"rtdetr quantize requires --side 320|448|640; got {side}")
+    if side == spec.input_size:
+        base_path = paths.artifacts_root() / artifact_name(spec.key, "fp32")
+    else:
+        base_path = paths.artifacts_root() / f"{spec.key}_fp32_base_{side}.onnx"
     if not base_path.exists():
         raise UsageError(
             f"base ONNX not found at {base_path}; run "
-            f"'mdv6 export --model {spec.key} --precision fp32' first"
+            f"'mdv6 export --model {spec.key} --precision fp32 --side {side}' first"
         )
-    mode = "custom" if args.calib_dir is not None else args.scales
-    output = args.out or (
-        paths.ensure_dir(paths.artifacts_root()) / f"{spec.key}_{scheme.name}_int8_raw.onnx"
-    )
+    # Bundled scales are measured on the 640 base graph only.
+    effective_scales = args.scales if side == spec.input_size else "recompute"
+    if effective_scales != args.scales:
+        print(f"  note: bundled scales are 640-only; recomputing for side {side}")
+    mode = "custom" if args.calib_dir is not None else effective_scales
+    if args.out is None and side != spec.input_size:
+        output = (
+            paths.ensure_dir(paths.artifacts_root())
+            / f"{spec.key}_{scheme.name}_int8_raw_{side}.onnx"
+        )
+    else:
+        output = args.out or (
+            paths.ensure_dir(paths.artifacts_root()) / f"{spec.key}_{scheme.name}_int8_raw.onnx"
+        )
 
     result = quantize(
         model_key=spec.key,
@@ -424,6 +456,7 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
         scales=mode,
         calib_dir=args.calib_dir,
         progress=lambda line: print(f"  {line}"),
+        input_size=side,
     )
     print(f"wrote {result.output}")
     print(

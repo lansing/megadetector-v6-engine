@@ -125,6 +125,40 @@ def test_rtdetr_signature_is_identified() -> None:
     assert identify_family(tiny_raw_graph()) == "rtdetr"
 
 
+@pytest.mark.parametrize("side", [320, 448])
+def test_rtdetr_signature_identified_at_other_sides(side: int) -> None:
+    model = tiny_raw_graph()
+    model.graph.input[0].type.tensor_type.shape.dim[2].dim_value = side
+    model.graph.input[0].type.tensor_type.shape.dim[3].dim_value = side
+    assert identify_family(model) == "rtdetr"
+
+
+def test_rtdetr_signature_rejects_unsupported_side() -> None:
+    model = tiny_raw_graph()
+    model.graph.input[0].type.tensor_type.shape.dim[2].dim_value = 224
+    model.graph.input[0].type.tensor_type.shape.dim[3].dim_value = 224
+    with pytest.raises(UsageError, match="unrecognised graph family"):
+        identify_family(model)
+
+
+def test_det_converter_scales_boxes_by_input_size(tmp_path: Path) -> None:
+    """The det converter must rescale normalized boxes by the export side."""
+    logits = np.zeros((1, 300, 3), dtype=np.float32)
+    logits[:, :, 1] = 10.0
+    boxes = np.zeros((1, 300, 4), dtype=np.float32)
+    boxes[0, 0] = [0.5, 0.5, 0.25, 0.25]
+    for side, expected in (
+        (320, [120.0, 120.0, 200.0, 200.0]),
+        (640, [240.0, 240.0, 400.0, 400.0]),
+    ):
+        export_converter(tmp_path / f"det_{side}.onnx", "det", "float32", input_size=side)
+        session = ort.InferenceSession(
+            str(tmp_path / f"det_{side}.onnx"), providers=["CPUExecutionProvider"]
+        )
+        result = session.run(None, {"pred_logits": logits, "pred_boxes": boxes})[0]
+        np.testing.assert_allclose(result[0, 0, :4], expected)
+
+
 def test_formatted_graph_is_rejected() -> None:
     model = tiny_raw_graph()
     del model.graph.output[:]

@@ -63,11 +63,14 @@ def _dims(value: onnx.ValueInfoProto) -> list[int | str]:
     return [dim.dim_value or dim.dim_param for dim in value.type.tensor_type.shape.dim]
 
 
-def _check_raw_io(model: onnx.ModelProto) -> list[str]:
+def _check_raw_io(model: onnx.ModelProto, *, input_size: int = 640) -> list[str]:
     problems: list[str] = []
     inputs = [(value.name, _dims(value)) for value in model.graph.input]
-    if inputs != [(RAW_INPUT, [1, 3, 640, 640])]:
-        problems.append(f"raw input contract: {inputs}, expected [('{RAW_INPUT}', [1,3,640,640])]")
+    if inputs != [(RAW_INPUT, [1, 3, input_size, input_size])]:
+        problems.append(
+            f"raw input contract: {inputs}, expected "
+            f"[('{RAW_INPUT}', [1,3,{input_size},{input_size}])]"
+        )
     outputs = [(value.name, _dims(value)) for value in model.graph.output]
     expected = [(RAW_OUTPUTS[0], [1, 300, 3]), (RAW_OUTPUTS[1], [1, 300, 4])]
     if outputs != expected:
@@ -75,11 +78,14 @@ def _check_raw_io(model: onnx.ModelProto) -> list[str]:
     return problems
 
 
-def _check_det_io(model: onnx.ModelProto) -> list[str]:
+def _check_det_io(model: onnx.ModelProto, *, input_size: int = 640) -> list[str]:
     problems: list[str] = []
     inputs = [(value.name, _dims(value)) for value in model.graph.input]
-    if inputs != [(DET_INPUT, [1, 3, 640, 640])]:
-        problems.append(f"det input contract: {inputs}, expected [('{DET_INPUT}', [1,3,640,640])]")
+    if inputs != [(DET_INPUT, [1, 3, input_size, input_size])]:
+        problems.append(
+            f"det input contract: {inputs}, expected "
+            f"[('{DET_INPUT}', [1,3,{input_size},{input_size}])]"
+        )
     outputs = [(value.name, _dims(value)) for value in model.graph.output]
     if outputs != [(DET_OUTPUT, [1, 300, 6])]:
         problems.append(f"det output contract: {outputs}, expected [('{DET_OUTPUT}', [1,300,6])]")
@@ -140,37 +146,43 @@ def _check_grid(model: onnx.ModelProto, scheme: QuantScheme) -> list[str]:
     return problems
 
 
-def check_raw_structure(model: onnx.ModelProto, model_key: str, scheme: QuantScheme) -> list[str]:
+def check_raw_structure(
+    model: onnx.ModelProto, model_key: str, scheme: QuantScheme, *, input_size: int = 640
+) -> list[str]:
     """Gate the raw quantized graph (two outputs, converter not merged)."""
     problems: list[str] = []
     expected = EXPECTED_RAW.get(model_key)
     if expected is None:
         problems.append(f"no raw structural expectation registered for {model_key!r}")
         return problems
-    problems += _check_raw_io(model)
+    problems += _check_raw_io(model, input_size=input_size)
     problems += _check_counts(model, expected, quantized=True)
     problems += _check_quantizer_placement(model, scheme, merged=False)
     problems += _check_grid(model, scheme)
     return _dedupe(problems)
 
 
-def check_det_structure(model: onnx.ModelProto, model_key: str, scheme: QuantScheme) -> list[str]:
+def check_det_structure(
+    model: onnx.ModelProto, model_key: str, scheme: QuantScheme, *, input_size: int = 640
+) -> list[str]:
     """Gate the merged det graph (the legacy published contract)."""
     problems: list[str] = []
     expected = EXPECTED_DET.get(model_key)
     if expected is None:
         problems.append(f"no det structural expectation registered for {model_key!r}")
         return problems
-    problems += _check_det_io(model)
+    problems += _check_det_io(model, input_size=input_size)
     problems += _check_counts(model, expected, quantized=True)
     problems += _check_quantizer_placement(model, scheme, merged=True)
     problems += _check_grid(model, scheme)
     return _dedupe(problems)
 
 
-def check_structure(model: onnx.ModelProto, model_key: str, scheme: QuantScheme) -> list[str]:
+def check_structure(
+    model: onnx.ModelProto, model_key: str, scheme: QuantScheme, *, input_size: int = 640
+) -> list[str]:
     """Backwards-compatible alias for :func:`check_raw_structure`."""
-    return check_raw_structure(model, model_key, scheme)
+    return check_raw_structure(model, model_key, scheme, input_size=input_size)
 
 
 def _dedupe(problems: list[str]) -> list[str]:

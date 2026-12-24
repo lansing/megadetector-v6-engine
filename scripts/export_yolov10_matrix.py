@@ -15,7 +15,9 @@ and the verified checkpoint (``mdv6 fetch --model yolov10-c``).
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from mdv6 import paths
 from mdv6.fetch import sha256_file
@@ -56,6 +58,20 @@ def _v9_matches_source(v9: Path, det: Path) -> bool:
     return isinstance(recorded, str) and recorded == sha256_file(det)
 
 
+def _exporter_for(model_key: str) -> Callable[..., Any]:
+    """Resolve the (AGPL) exporter for a model key, lazily.
+
+    Imported here, not at module level, so importing this script stays
+    core-only; tests patch this function instead of the model module.
+    """
+    from mdv6.models import yolov10 as yolov10_models
+
+    return {
+        "yolov10-c": yolov10_models.export_yolov10_c,
+        "yolov10-e": yolov10_models.export_yolov10_e,
+    }[model_key]
+
+
 def main() -> int:
     """Generate the matrix and print a digest listing."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -70,12 +86,7 @@ def main() -> int:
         help="int8 profile: blanket (default) or conv",
     )
     args = parser.parse_args()
-    from mdv6.models import yolov10 as yolov10_models
-
-    export_yolov10 = {
-        "yolov10-c": yolov10_models.export_yolov10_c,
-        "yolov10-e": yolov10_models.export_yolov10_e,
-    }[args.model]
+    export_yolov10 = _exporter_for(args.model)
     spec = get_spec(args.model)
     checkpoint = paths.checkpoints_dir() / spec.filename
     root = args.out_dir or paths.ensure_dir(paths.artifacts_root())

@@ -62,7 +62,7 @@ def _run_matrix(
         sidecar = output.with_name(output.name + ".json")
         sidecar.write_text(json.dumps({"input": {"sha256": sha256_file(source)}}), encoding="utf-8")
 
-    monkeypatch.setattr(module, "export_yolov10_c", fake_export)
+    monkeypatch.setattr(module, "_exporter_for", lambda _key: fake_export)
     monkeypatch.setattr(module, "quantize_int8", make_quantize("conv"))
     monkeypatch.setattr(module, "format_graph", fake_format)
     # The blanket quantizer is imported lazily inside main(); stub the

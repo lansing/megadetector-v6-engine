@@ -162,7 +162,12 @@ def format_graph(
             raise UsageError(
                 f"{family_name} supports formats {adapter.supported_formats}, not {format_name!r}"
             )
-        converted = adapter.convert(model, format_name, dtype)
+        # The det converter rescales normalized boxes by the input side;
+        # derive it from the raw input (uint8 NHWC: dims[1], float NCHW:
+        # dims[2]).
+        elem_type = raw_input.type.tensor_type.elem_type
+        input_size = base_dims[1] if elem_type == onnx.TensorProto.UINT8 else base_dims[2]
+        converted = adapter.convert(model, format_name, dtype, input_size=input_size)
     converted = prepend(converted, transform, compute_dtype=dtype)
 
     problems = check_format(

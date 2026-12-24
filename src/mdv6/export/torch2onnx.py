@@ -97,10 +97,37 @@ def export_onnx(
 
     if not output_path.exists():
         raise VerificationError(f"ONNX export did not produce {output_path}")
+    onnx.checker.check_model(onnx.load(str(output_path)))
 
     if precision == "fp16":
         _convert_fp16(output_path)
     return output_path
+
+
+def _topological_sort(model: onnx.ModelProto) -> onnx.ModelProto:
+    """Reorder ``model.graph.node`` in place so producers precede consumers.
+
+    ``onnxruntime.transformers`` leaves the I/O Casts at the end of the
+    node list; in place, not a rebuild, so model metadata survives.
+    """
+    available = {value.name for value in model.graph.input}
+    available |= {init.name for init in model.graph.initializer}
+    remaining = list(model.graph.node)
+    ordered: list[onnx.NodeProto] = []
+    while remaining:
+        progressed = False
+        for node in list(remaining):
+            if all(not name or name in available for name in node.input):
+                ordered.append(node)
+                available.update(node.output)
+                remaining.remove(node)
+                progressed = True
+        if not progressed:
+            ordered.extend(remaining)  # checker will report the cycle
+            break
+    del model.graph.node[:]
+    model.graph.node.extend(ordered)
+    return model
 
 
 def _convert_fp16(path: Path) -> None:
@@ -111,6 +138,8 @@ def _convert_fp16(path: Path) -> None:
     converted = float16.convert_float_to_float16(
         model, keep_io_types=True, node_block_list=FP16_BLOCK_LIST
     )
+    converted = _topological_sort(converted)
+    onnx.checker.check_model(converted)
     onnx.save_model(converted, str(path))
 
 
