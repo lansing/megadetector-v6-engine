@@ -83,10 +83,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     quantize = sub.add_parser("quantize", help="insert H_c QDQ quantization into an ONNX graph")
     _add_model(quantize)
-    quantize.add_argument("--precision", default=None, choices=["fp16", "int8"],
-                          help="yolov10-c: precision to convert to (required)")
-    quantize.add_argument("--onnx", type=Path, default=None,
-                          help="source ONNX (yolov10-c; rtdetr uses the fp32 artifact)")
+    quantize.add_argument(
+        "--precision",
+        default=None,
+        choices=["fp16", "int8"],
+        help="yolov10-c: precision to convert to (required)",
+    )
+    quantize.add_argument(
+        "--onnx",
+        type=Path,
+        default=None,
+        help="source ONNX (yolov10-c; rtdetr uses the fp32 artifact)",
+    )
     quantize.add_argument("--scheme", default="h_c", choices=SCHEME_CHOICES)
     quantize.add_argument(
         "--scales",
@@ -692,9 +700,7 @@ def _cmd_quantize_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
         # filename that disagrees with the graph must not steer the
         # calibration reader.
         side, input_mode = _yolov10_variant_from_graph(source)
-        quantize_int8(
-            source, output, side=side, input_mode=input_mode, calib_dir=args.calib_dir
-        )
+        quantize_int8(source, output, side=side, input_mode=input_mode, calib_dir=args.calib_dir)
         print(f"wrote {output} (int8 QDQ, Conv only, {input_mode} {side})")
     print(f"sha256: {sha256_file(output)}")
     return int(ExitCode.OK)
@@ -715,9 +721,7 @@ def _yolov10_variant_from_graph(source: Path) -> tuple[int, str]:
     initializers = {t.name for t in model.graph.initializer}
     inputs = [v for v in model.graph.input if v.name not in initializers]
     if len(inputs) != 1:
-        raise UsageError(
-            f"expected one graph input in {source.name}, found {len(inputs)}"
-        )
+        raise UsageError(f"expected one graph input in {source.name}, found {len(inputs)}")
     value = inputs[0].type.tensor_type
     dims = [dim.dim_value for dim in value.shape.dim]
     if len(dims) != 4 or any(d <= 0 for d in dims):

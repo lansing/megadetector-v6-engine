@@ -119,9 +119,7 @@ def export_yolov10_c(
             or the staged graph failed validation.
     """
     if input_mode not in INPUT_MODES:
-        raise UsageError(
-            f"unsupported input mode {input_mode!r}; expected one of {INPUT_MODES}"
-        )
+        raise UsageError(f"unsupported input mode {input_mode!r}; expected one of {INPUT_MODES}")
     if side not in SUPPORTED_SIDES:
         raise UsageError(
             f"unsupported side {side}; expected one of {SUPPORTED_SIDES} "
@@ -193,7 +191,12 @@ def export_yolov10_c(
             # Merge from the (possibly simplified) in-memory base graph.
             merged = merge_onnx_models(wrapper_path, base, prefix1="Preprocessor", prefix2="YOLO")
         _canonicalise(
-            merged, checkpoint.name, digest, side, max_det, simplify,
+            merged,
+            checkpoint.name,
+            digest,
+            side,
+            max_det,
+            simplify,
             input_mode=input_mode,
         )
 

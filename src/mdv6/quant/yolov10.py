@@ -88,9 +88,7 @@ def _atomic_save(model: onnx.ModelProto, output: Path) -> None:
     import tempfile
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{output.name}.", suffix=".tmp", dir=output.parent
-    )
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{output.name}.", suffix=".tmp", dir=output.parent)
     os.close(fd)
     try:
         onnx.save(model, tmp_name)
@@ -152,8 +150,7 @@ def quantize_int8(
     images = sorted(root.rglob("*.jpg")) + sorted(root.rglob("*.png"))
     if not images:
         raise UsageError(
-            f"no calibration images under {root}; run 'mdv6 fetch-calib' first "
-            "or pass --calib-dir"
+            f"no calibration images under {root}; run 'mdv6 fetch-calib' first or pass --calib-dir"
         )
     # Deterministic stride sample: spread across the set, capped for speed.
     stride = max(1, len(images) // max_images)
@@ -203,9 +200,7 @@ def quantize_int8(
         q = sum(1 for node in result.graph.node if node.op_type == "QuantizeLinear")
         dq = sum(1 for node in result.graph.node if node.op_type == "DequantizeLinear")
         if q == 0 or dq == 0:
-            raise VerificationError(
-                f"INT8 quantization inserted no Q/DQ nodes ({q} Q, {dq} DQ)"
-            )
+            raise VerificationError(f"INT8 quantization inserted no Q/DQ nodes ({q} Q, {dq} DQ)")
         try:
             onnx.checker.check_model(result)
         except onnx.checker.ValidationError as exc:
@@ -279,16 +274,17 @@ def _strip_input_quantization(result: onnx.ModelProto) -> None:
         while cursor not in input_names:
             producer = producers.get(cursor)
             if producer is None or producer.op_type not in {
-                "Cast", "Transpose", "Div", "Identity", "Reshape",
+                "Cast",
+                "Transpose",
+                "Div",
+                "Identity",
+                "Reshape",
             }:
                 break
             cursor = producer.input[0] if producer.input else ""
         else:
             # Reached a graph input through preprocessor nodes only.
-            consumers = [
-                n for n in result.graph.node
-                if node.output[0] in n.input
-            ]
+            consumers = [n for n in result.graph.node if node.output[0] in n.input]
             for consumer in consumers:
                 for index, value in enumerate(consumer.input):
                     if value == node.output[0]:

@@ -62,8 +62,13 @@ def test_int8_requires_calibration_images(tmp_path: Path) -> None:
     src = tmp_path / "src.onnx"
     onnx.save(_conv_graph(), str(src))
     with pytest.raises(UsageError, match="no calibration images"):
-        quantize_int8(src, tmp_path / "int8.onnx", side=320, input_mode="uint8-nhwc",
-                      calib_dir=tmp_path / "empty")
+        quantize_int8(
+            src,
+            tmp_path / "int8.onnx",
+            side=320,
+            input_mode="uint8-nhwc",
+            calib_dir=tmp_path / "empty",
+        )
 
 
 def _runnable_graph() -> onnx.ModelProto:
@@ -109,16 +114,12 @@ def test_int8_failure_preserves_previous_artifact(
 
     monkeypatch.setattr("mdv6.quant.yolov10._restore_fp32_biases", boom)
     with pytest.raises(RuntimeError, match="injected rewrite failure"):
-        quantize_int8(
-            src, dest, side=320, input_mode="uint8-nhwc", calib_dir=_calib_dir(tmp_path)
-        )
+        quantize_int8(src, dest, side=320, input_mode="uint8-nhwc", calib_dir=_calib_dir(tmp_path))
     assert dest.read_bytes() == b"previous good artifact"
     assert not list(tmp_path.glob(".int8.onnx.*"))  # staging cleaned up
 
 
-def test_int8_failure_creates_no_artifact(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_int8_failure_creates_no_artifact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     src = tmp_path / "src.onnx"
     onnx.save(_runnable_graph(), str(src))
     dest = tmp_path / "int8.onnx"
@@ -128,9 +129,7 @@ def test_int8_failure_creates_no_artifact(
 
     monkeypatch.setattr("mdv6.quant.yolov10._restore_fp32_biases", boom)
     with pytest.raises(RuntimeError, match="injected rewrite failure"):
-        quantize_int8(
-            src, dest, side=320, input_mode="uint8-nhwc", calib_dir=_calib_dir(tmp_path)
-        )
+        quantize_int8(src, dest, side=320, input_mode="uint8-nhwc", calib_dir=_calib_dir(tmp_path))
     assert not dest.exists()
     assert not list(tmp_path.glob(".int8.onnx.*"))
 
@@ -148,9 +147,7 @@ def test_int8_validation_failure_preserves_previous_artifact(
 
     monkeypatch.setattr(onnx.checker, "check_model", boom)
     with pytest.raises(Exception, match="failed the checker"):
-        quantize_int8(
-            src, dest, side=320, input_mode="uint8-nhwc", calib_dir=_calib_dir(tmp_path)
-        )
+        quantize_int8(src, dest, side=320, input_mode="uint8-nhwc", calib_dir=_calib_dir(tmp_path))
     assert dest.read_bytes() == b"previous good artifact"
     assert not list(tmp_path.glob(".int8.onnx.*"))
 

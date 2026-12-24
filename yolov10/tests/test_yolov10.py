@@ -375,14 +375,15 @@ def test_canonicalise_preproc_flags_follow_preset() -> None:
             opset_imports=[onnx.helper.make_opsetid("", 18)],
         )
         _canonicalise(
-            model, "MDV6-yolov10-c.pt", "ab" * 32, 320, 300, False,
+            model,
+            "MDV6-yolov10-c.pt",
+            "ab" * 32,
+            320,
+            300,
+            False,
             input_mode=input_mode,
         )
         return {p.key: p.value for p in model.metadata_props}
 
-    assert props_for("uint8-nhwc")["mdv6.preproc"] == (
-        "uint8=1,nhwc=1,denorm=1,simplify=0"
-    )
-    assert props_for("fp32-nchw")["mdv6.preproc"] == (
-        "uint8=0,nhwc=0,denorm=0,simplify=0"
-    )
+    assert props_for("uint8-nhwc")["mdv6.preproc"] == ("uint8=1,nhwc=1,denorm=1,simplify=0")
+    assert props_for("fp32-nchw")["mdv6.preproc"] == ("uint8=0,nhwc=0,denorm=0,simplify=0")

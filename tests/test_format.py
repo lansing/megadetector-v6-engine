@@ -586,8 +586,19 @@ def _yolov10_det_graph(side: int = 320, *, uint8: bool = True) -> onnx.ModelProt
         inp = helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 3, side, side])
     # Ultralytics names the det output "output0"; "det" would look formatted.
     graph = helper.make_graph(
-        [helper.make_node("Constant", [], ["output0"], value=helper.make_tensor(
-            "output0", TensorProto.FLOAT, [1, 300, 6], np.zeros((1, 300, 6), dtype=np.float32)))],
+        [
+            helper.make_node(
+                "Constant",
+                [],
+                ["output0"],
+                value=helper.make_tensor(
+                    "output0",
+                    TensorProto.FLOAT,
+                    [1, 300, 6],
+                    np.zeros((1, 300, 6), dtype=np.float32),
+                ),
+            )
+        ],
         "yolov10_det",
         [inp],
         [helper.make_tensor_value_info("output0", TensorProto.FLOAT, [1, 300, 6])],
@@ -607,8 +618,7 @@ def test_yolov10_v9_format_produces_expected_output(tmp_path: Path) -> None:
     assert result.format_name == "v9"
     model = onnx.load(str(result.output))
     outputs = [
-        (o.name, [d.dim_value for d in o.type.tensor_type.shape.dim])
-        for o in model.graph.output
+        (o.name, [d.dim_value for d in o.type.tensor_type.shape.dim]) for o in model.graph.output
     ]
     assert outputs == [("v9", [1, 7, 300])]
     session = ort.InferenceSession(str(result.output), providers=["CPUExecutionProvider"])
@@ -628,7 +638,10 @@ def test_yolov10_input_transforms_are_rejected(tmp_path: Path) -> None:
     onnx.save(_yolov10_det_graph(uint8=False), str(src))
     with pytest.raises(UsageError, match="input preset"):
         format_graph(
-            src, "v9", family="yolov10", output=tmp_path / "out.onnx",
+            src,
+            "v9",
+            family="yolov10",
+            output=tmp_path / "out.onnx",
             transform=InputTransform(uint8=True),
         )
 
