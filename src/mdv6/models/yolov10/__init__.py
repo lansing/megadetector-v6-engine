@@ -34,7 +34,7 @@ def _export_yolov10(
         )
     from mdv6_yolov10.exporter import export_yolov10_c as _export
 
-    return _export(
+    result: Path = _export(
         checkpoint,
         output,
         side=side,
@@ -46,6 +46,7 @@ def _export_yolov10(
         input_mode=input_mode,
         model_key=model_key,
     )
+    return result
 
 
 def export_yolov10_c(

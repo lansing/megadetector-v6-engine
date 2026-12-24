@@ -43,6 +43,7 @@ torch = [
 # (its own pyproject, depending on this package). It is intentionally not an
 # extra here: an Apache-2.0 install must never pull Ultralytics in.
 dev = [
+  "huggingface_hub>=0.25",
   "mypy>=1.11",
   "pytest>=8.2",
   "ruff>=0.6",

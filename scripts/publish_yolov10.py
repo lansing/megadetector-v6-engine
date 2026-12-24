@@ -146,7 +146,7 @@ See `manifest.json` for per-file size/SHA-256 and validation results.
     )
 
 
-def _manifest(model_key: str, precision: str, revision: str, staged: Path) -> dict:
+def _manifest(model_key: str, precision: str, revision: str, staged: Path) -> dict[str, object]:
     files = []
     for inp in INPUTS:
         for out in OUTPUTS:
