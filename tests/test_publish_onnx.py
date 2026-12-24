@@ -5,11 +5,15 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from onnx import ModelProto
 
 import pytest
 
 
-def _load_publisher() -> object:
+def _load_publisher() -> Any:
     path = Path(__file__).parents[1] / "scripts" / "publish_onnx.py"
     spec = importlib.util.spec_from_file_location("publish_onnx", path)
     assert spec is not None and spec.loader is not None
@@ -28,7 +32,7 @@ class _FakeApi:
     """Records calls; visibility is whatever the test scripted."""
 
     def __init__(self, *, create_raises: bool = False, info_private: bool = True) -> None:
-        self.calls: list[tuple] = []
+        self.calls: list[tuple[Any, ...]] = []
         self.create_raises = create_raises
         self.info_private = info_private
 
@@ -48,7 +52,7 @@ class _FakeApi:
 def test_new_repos_are_created_private_and_verified() -> None:
     module = _load_publisher()
     api = _FakeApi(info_private=True)
-    module._ensure_private_repo(api, "owner/repo", allow_public_restage=False)  # type: ignore[attr-defined]
+    module._ensure_private_repo(api, "owner/repo", allow_public_restage=False)
     assert ("create_repo", "owner/repo", True, True) in api.calls
     assert ("repo_info", "owner/repo") in api.calls
 
@@ -57,20 +61,20 @@ def test_public_target_aborts_without_approval() -> None:
     module = _load_publisher()
     api = _FakeApi(info_private=False)
     with pytest.raises(RuntimeError, match="is public"):
-        module._ensure_private_repo(api, "owner/repo", allow_public_restage=False)  # type: ignore[attr-defined]
+        module._ensure_private_repo(api, "owner/repo", allow_public_restage=False)
     assert not any(call[0] == "upload_folder" for call in api.calls)
 
 
 def test_public_target_allowed_only_with_explicit_approval() -> None:
     module = _load_publisher()
     api = _FakeApi(info_private=False)
-    module._ensure_private_repo(api, "owner/repo", allow_public_restage=True)  # type: ignore[attr-defined]
+    module._ensure_private_repo(api, "owner/repo", allow_public_restage=True)
 
 
 def test_create_error_still_verifies_visibility() -> None:
     module = _load_publisher()
     api = _FakeApi(create_raises=True, info_private=True)
-    module._ensure_private_repo(api, "owner/repo", allow_public_restage=False)  # type: ignore[attr-defined]
+    module._ensure_private_repo(api, "owner/repo", allow_public_restage=False)
     assert ("repo_info", "owner/repo") in api.calls
 
 
@@ -78,12 +82,12 @@ def test_create_error_and_public_target_aborts() -> None:
     module = _load_publisher()
     api = _FakeApi(create_raises=True, info_private=False)
     with pytest.raises(RuntimeError, match="is public"):
-        module._ensure_private_repo(api, "owner/repo", allow_public_restage=False)  # type: ignore[attr-defined]
+        module._ensure_private_repo(api, "owner/repo", allow_public_restage=False)
 
 
 def _constant_model(
     input_elem: int, input_dims: list[int], output_name: str, output_dims: list[int]
-):
+) -> ModelProto:
     """One Constant node emitting the output; the declared input is unused."""
     from onnx import TensorProto, helper
 
@@ -105,7 +109,7 @@ def test_validate_rejects_non_onnx_file(tmp_path: Path) -> None:
     path = tmp_path / "bad.onnx"
     path.write_bytes(b"not ONNX")
     with pytest.raises(ValueError, match="not a loadable ONNX"):
-        module.validate_staged_file(  # type: ignore[attr-defined]
+        module.validate_staged_file(
             path, precision="fp32", input_mode="uint8-nhwc", output="det", side=320
         )
 
@@ -120,10 +124,10 @@ def test_validate_rejects_fp32_graph_in_fp16_slot(tmp_path: Path) -> None:
         str(path),
     )
     with pytest.raises(ValueError, match="no FP16"):
-        module.validate_staged_file(  # type: ignore[attr-defined]
+        module.validate_staged_file(
             path, precision="fp16", input_mode="uint8-nhwc", output="det", side=320
         )
-    record = module.validate_staged_file(  # type: ignore[attr-defined]
+    record = module.validate_staged_file(
         path, precision="fp32", input_mode="uint8-nhwc", output="det", side=320
     )
     assert record["checker"] == "pass"
@@ -139,6 +143,6 @@ def test_validate_rejects_wrong_side(tmp_path: Path) -> None:
         str(path),
     )
     with pytest.raises(ValueError, match="expected uint8"):
-        module.validate_staged_file(  # type: ignore[attr-defined]
+        module.validate_staged_file(
             path, precision="fp32", input_mode="uint8-nhwc", output="det", side=320
         )

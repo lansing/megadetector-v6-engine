@@ -260,7 +260,7 @@ def quantize(
     # compared; otherwise it stays unknown rather than claiming 0.0.
     deviations: list[tuple[str, float]] = []
     compared = bundled is not None and mode != "bundled"
-    if compared:
+    if compared and bundled is not None:
         deviations = relative_deviation(bundled["activation"], artifact["activation"])
 
     sidecar = output.with_name(output.name + ".json")

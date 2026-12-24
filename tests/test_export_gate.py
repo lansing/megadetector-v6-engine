@@ -8,9 +8,13 @@ if the model rewrite drifts from upstream naming, this is where it fails.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+
+if TYPE_CHECKING:
+    import torch
 
 from mdv6 import paths
 from mdv6.export.contract import assert_contract, contract_path

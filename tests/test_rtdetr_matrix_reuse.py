@@ -6,6 +6,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -25,7 +26,9 @@ def _load_matrix_module() -> object:
 def _stub_format(module: object, calls: list[str]) -> None:
     """Replace format_graph with a sidecar-writing stub (pipeline's contract)."""
 
-    def fake_format(source: Path, fmt: str, *, output: Path, transform=None, family=None) -> None:
+    def fake_format(
+        source: Path, fmt: str, *, output: Path, transform: Any = None, family: Any = None
+    ) -> None:
         calls.append(f"{fmt}:{output.name}")
         output.write_bytes(b"formatted")
         sidecar = output.with_name(output.name + ".json")

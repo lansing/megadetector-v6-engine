@@ -715,7 +715,7 @@ def _graph_input_side(onnx_path: Path) -> int:
         raise UsageError(f"{onnx_path.name}: unrecognised input shape {dims}")
     if side not in (320, 448, 640):
         raise UsageError(f"{onnx_path.name}: unsupported input side {side}")
-    return side
+    return int(side)
 
 
 def _model_from_filename(name: str) -> str | None:
