@@ -1,0 +1,23 @@
+#!/bin/sh
+# Commit hook: reject unformatted or lint-failing Python before it lands.
+#
+# Install once per clone (the hook lives in the repo, not in .git):
+#
+#     git config core.hooksPath .githooks
+#
+# Bypass only when you really mean it: git commit --no-verify
+set -eu
+
+files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.py$' || true)
+[ -n "$files" ] || exit 0
+
+# --no-sync: the hook must not trigger a dependency resolution; the
+# developer's venv is expected to exist (uv sync --extra dev --extra torch).
+if ! uv run --no-sync --extra torch ruff format --check $files; then
+    echo "pre-commit: ruff format --check failed. Run 'uv run ruff format' and re-stage." >&2
+    exit 1
+fi
+if ! uv run --no-sync --extra torch ruff check $files; then
+    echo "pre-commit: ruff check failed. Fix the findings and re-stage." >&2
+    exit 1
+fi

@@ -15,6 +15,19 @@ placeholder. YOLOv10-C FP32 export lives in the separate AGPL-3.0 distribution
 > [docs/models.md](docs/models.md)), and engines are per-GPU artifacts (no prebuilt engine
 > is shipped).
 
+## Development
+
+Install the repo's commit hook once per clone so unformatted code never
+reaches CI:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The hook runs `ruff format --check` and `ruff check` on staged Python
+files. Run the default tests with `uv run pytest` (full checkpoint-backed
+exports are `acceptance`-marked and excluded; CI runs them separately).
+
 ## Requirements
 
 - Python 3.11 (pinned in `.python-version`)
