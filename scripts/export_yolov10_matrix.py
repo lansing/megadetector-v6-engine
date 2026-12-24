@@ -22,6 +22,11 @@ from mdv6.fetch import sha256_file
 from mdv6.format.pipeline import format_graph
 from mdv6.models.yolov10 import export_yolov10_c
 from mdv6.quant.yolov10 import convert_to_fp16, quantize_int8
+
+try:
+    from mdv6_yolov10.quant import quantize_yolov10_int8
+except ModuleNotFoundError:  # pragma: no cover - AGPL dist not installed
+    quantize_yolov10_int8 = None  # type: ignore[assignment]
 from mdv6.registry import get_spec
 
 SIDES = (320, 448, 640)
@@ -38,7 +43,18 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--sides", type=int, nargs="+", default=list(SIDES))
     parser.add_argument("--precisions", nargs="+", default=["fp32", "fp16", "int8"])
+    parser.add_argument(
+        "--quant-profile",
+        default="blanket",
+        choices=["conv", "blanket"],
+        help="int8 profile: blanket (default) or conv",
+    )
     args = parser.parse_args()
+    if args.quant_profile == "blanket" and quantize_yolov10_int8 is None:
+        raise SystemExit(
+            "blanket int8 needs the AGPL mdv6-yolov10 distribution "
+            "(uv pip install -e ./yolov10) or --quant-profile conv"
+        )
 
     spec = get_spec("yolov10-c")
     checkpoint = paths.checkpoints_dir() / spec.filename
@@ -75,8 +91,14 @@ def main() -> int:
             if "int8" in args.precisions:
                 int8_det = root / _name("int8", input_mode, "det", side)
                 if not int8_det.exists():
-                    print(f"quantize int8 {input_mode} {side} -> {int8_det.name}")
-                    quantize_int8(det, int8_det, side=side, input_mode=input_mode)
+                    print(
+                        f"quantize int8 {args.quant_profile} {input_mode} {side} -> {int8_det.name}"
+                    )
+                    if args.quant_profile == "blanket":
+                        assert quantize_yolov10_int8 is not None
+                        quantize_yolov10_int8(det, int8_det, side=side, input_mode=input_mode)
+                    else:
+                        quantize_int8(det, int8_det, side=side, input_mode=input_mode)
                 int8_v9 = root / _name("int8", input_mode, "v9", side)
                 if not int8_v9.exists():
                     print(f"format int8 {input_mode} {side} -> {int8_v9.name}")

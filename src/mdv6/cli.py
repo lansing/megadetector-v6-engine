@@ -103,6 +103,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="bundled: committed scales (default); recompute: from the calibration set",
     )
     quantize.add_argument("--calib-dir", type=Path, default=None)
+    quantize.add_argument(
+        "--quant-profile",
+        default="blanket",
+        choices=["conv", "blanket"],
+        help="yolov10-c int8: blanket (Conv+Add+MaxPool, default) or conv (Conv only)",
+    )
     quantize.add_argument("-o", "--out", type=Path, default=None, help="output ONNX path")
     quantize.set_defaults(handler=_cmd_quantize)
 
@@ -700,8 +706,30 @@ def _cmd_quantize_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
         # filename that disagrees with the graph must not steer the
         # calibration reader.
         side, input_mode = _yolov10_variant_from_graph(source)
-        quantize_int8(source, output, side=side, input_mode=input_mode, calib_dir=args.calib_dir)
-        print(f"wrote {output} (int8 QDQ, Conv only, {input_mode} {side})")
+        if getattr(args, "quant_profile", "blanket") == "conv":
+            quantize_int8(
+                source, output, side=side, input_mode=input_mode, calib_dir=args.calib_dir
+            )
+            print(f"wrote {output} (int8 QDQ, Conv only, {input_mode} {side})")
+        else:
+            try:
+                from mdv6_yolov10.quant import quantize_yolov10_int8
+            except ModuleNotFoundError as exc:
+                raise UsageError(
+                    "yolov10-c int8 blanket quantization needs the AGPL "
+                    "mdv6-yolov10 distribution: install it with "
+                    "'pip install mdv6-yolov10' or, from this repository, "
+                    "'uv pip install -e ./yolov10' and re-run (or use "
+                    "--quant-profile conv)"
+                ) from exc
+            quantize_yolov10_int8(
+                source,
+                output,
+                side=side,
+                input_mode=input_mode,
+                calib_dir=args.calib_dir,
+            )
+            print(f"wrote {output} (int8 QDQ, blanket, {input_mode} {side})")
     print(f"sha256: {sha256_file(output)}")
     return int(ExitCode.OK)
 
