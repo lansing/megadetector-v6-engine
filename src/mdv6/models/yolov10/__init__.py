@@ -15,6 +15,39 @@ from mdv6.errors import UsageError
 FAMILY = "yolov10"
 
 
+def _export_yolov10(
+    checkpoint: Path,
+    output: Path,
+    *,
+    model_key: str,
+    side: int,
+    expected_sha256: str,
+    expected_size: int,
+    opset: int = 18,
+    simplify: bool = True,
+    max_det: int = 300,
+    input_mode: str = "uint8-nhwc",
+) -> Path:
+    if not checkpoint.is_file():
+        raise UsageError(
+            f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {model_key}' first"
+        )
+    from mdv6_yolov10.exporter import export_yolov10_c as _export
+
+    return _export(
+        checkpoint,
+        output,
+        side=side,
+        expected_sha256=expected_sha256,
+        expected_size=expected_size,
+        opset=opset,
+        simplify=simplify,
+        max_det=max_det,
+        input_mode=input_mode,
+        model_key=model_key,
+    )
+
+
 def export_yolov10_c(
     checkpoint: Path,
     output: Path,
@@ -35,15 +68,10 @@ def export_yolov10_c(
     is installed; a missing distribution surfaces as ``ModuleNotFoundError``
     for the CLI to turn into a usage error.
     """
-    if not checkpoint.is_file():
-        raise UsageError(
-            f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model yolov10-c' first"
-        )
-    from mdv6_yolov10.exporter import export_yolov10_c as _export
-
-    result: Path = _export(
+    return _export_yolov10(
         checkpoint,
         output,
+        model_key="yolov10-c",
         side=side,
         expected_sha256=expected_sha256,
         expected_size=expected_size,
@@ -52,4 +80,30 @@ def export_yolov10_c(
         max_det=max_det,
         input_mode=input_mode,
     )
-    return result
+
+
+def export_yolov10_e(
+    checkpoint: Path,
+    output: Path,
+    *,
+    side: int,
+    expected_sha256: str,
+    expected_size: int,
+    opset: int = 18,
+    simplify: bool = True,
+    max_det: int = 300,
+    input_mode: str = "uint8-nhwc",
+) -> Path:
+    """Export ``MDV6-yolov10-e`` at ``side`` to a FP32 ONNX file."""
+    return _export_yolov10(
+        checkpoint,
+        output,
+        model_key="yolov10-e",
+        side=side,
+        expected_sha256=expected_sha256,
+        expected_size=expected_size,
+        opset=opset,
+        simplify=simplify,
+        max_det=max_det,
+        input_mode=input_mode,
+    )

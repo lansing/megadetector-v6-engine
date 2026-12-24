@@ -83,6 +83,7 @@ def export_yolov10_c(
     simplify: bool = True,
     max_det: int = DEFAULT_MAX_DET,
     input_mode: str = "uint8-nhwc",
+    model_key: str = "yolov10-c",
 ) -> Path:
     """Export ``checkpoint`` to a self-contained FP32 ONNX file.
 
@@ -107,6 +108,8 @@ def export_yolov10_c(
             preprocessor in front of the base graph; ``fp32-nchw`` ships the
             Ultralytics base graph unmodified (float32 ``[1, 3, S, S]`` in
             ``[0, 1]``, no preprocessor merge).
+        model_key: Registry key (``yolov10-c`` or ``yolov10-e``) used in
+            error messages; the export itself is checkpoint-agnostic.
 
     Returns:
         ``output``.
@@ -123,14 +126,14 @@ def export_yolov10_c(
     if side not in SUPPORTED_SIDES:
         raise UsageError(
             f"unsupported side {side}; expected one of {SUPPORTED_SIDES} "
-            "for the yolov10-c fp32 preset"
+            f"for the {model_key} fp32 preset"
         )
     if not checkpoint.is_file():
         raise UsageError(
-            f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model yolov10-c' first"
+            f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {model_key}' first"
         )
     if not expected_sha256 or expected_size <= 0:
-        raise UsageError("yolov10-c export requires a registry SHA-256/size pin")
+        raise UsageError(f"{model_key} export requires a registry SHA-256/size pin")
 
     # Ultralytics auto-installs missing requirements; never let it do that.
     os.environ.setdefault("YOLO_AUTOINSTALL", "false")

@@ -108,6 +108,19 @@ REGISTRY: dict[str, ModelSpec] = {
         # quantize/build/format adapters for YOLOv10 remain gated in the CLI.
         sides=(320, 448, 640),
     ),
+    "yolov10-e": ModelSpec(
+        key="yolov10-e",
+        display_name="MegaDetector v6 YOLOv10 Extended",
+        family="yolov10",
+        filename="MDV6-yolov10-e.pt",
+        # Computed from the official Zenodo file; size and MD5 match the record.
+        sha256="062576a5808a021154db095e6808fc3d96af4388cd394bb7654b9cc3759a0690",
+        md5="37ec2a0c959c2f8ef01e19110690eb69",
+        size_bytes=64_097_586,
+        input_size=640,
+        licence="AGPL-3.0",
+        sides=(320, 448, 640),
+    ),
 }
 
 

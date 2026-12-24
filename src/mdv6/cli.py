@@ -329,7 +329,14 @@ def _cmd_export_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
 
     from mdv6 import paths
     from mdv6.fetch import sha256_file
-    from mdv6.models.yolov10 import export_yolov10_c
+    from mdv6.models import yolov10 as yolov10_models
+
+    exporter = {
+        "yolov10-c": yolov10_models.export_yolov10_c,
+        "yolov10-e": yolov10_models.export_yolov10_e,
+    }.get(spec.key)
+    if exporter is None:
+        raise UsageError(f"no FP32 export preset for {spec.key}")
 
     checkpoint = paths.checkpoints_dir() / spec.filename
     if not checkpoint.exists():
@@ -344,7 +351,7 @@ def _cmd_export_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
         from mdv6_yolov10.exporter import require_ultralytics
 
         require_ultralytics()
-        export_yolov10_c(
+        exporter(
             checkpoint,
             output,
             side=args.side,

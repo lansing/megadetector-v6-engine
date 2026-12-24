@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish the YOLOv10-C ONNX matrix to Hugging Face (plan section 6.2).
+"""Publish a YOLOv10 ONNX matrix to Hugging Face (plan section 6.2).
 
 Stages one directory per precision repo -- 12 ONNX files plus
 README.md, manifest.json, LICENSE and NOTICE -- then uploads it with
@@ -22,12 +22,24 @@ from pathlib import Path
 from huggingface_hub import HfApi
 
 OWNER = "lansing"
-ARCH = "mdv6-yolov10-c"
+MODELS = {
+    "yolov10-c": {
+        "arch": "mdv6-yolov10-c",
+        "repo_base": "MegaDetector-V6-yolov10-c-ONNX",
+        "checkpoint": "MDV6-yolov10-c.pt",
+        "checkpoint_sha256": "21ee78a2d4887128e2a4920937d3295b493f44d788d13e1a635378c16dd74ef7",
+    },
+    "yolov10-e": {
+        "arch": "mdv6-yolov10-e",
+        "repo_base": "MegaDetector-V6-yolov10-e-ONNX",
+        "checkpoint": "MDV6-yolov10-e.pt",
+        "checkpoint_sha256": "062576a5808a021154db095e6808fc3d96af4388cd394bb7654b9cc3759a0690",
+    },
+}
 PRECISIONS = ("fp32", "fp16", "int8")
 INPUTS = ("uint8-nhwc", "fp32-nchw")
 OUTPUTS = ("det", "v9")
 SIDES = (320, 448, 640)
-CHECKPOINT_SHA256 = "21ee78a2d4887128e2a4920937d3295b493f44d788d13e1a635378c16dd74ef7"
 
 INPUT_CONTRACT = {
     "uint8-nhwc": {
@@ -57,9 +69,9 @@ OUTPUT_CONTRACT = {
 }
 
 
-def _repo_id(precision: str) -> str:
+def _repo_id(model_key: str, precision: str) -> str:
     suffix = "" if precision == "fp32" else f"-{precision}"
-    return f"{OWNER}/MegaDetector-V6-yolov10-c-ONNX{suffix}"
+    return f"{OWNER}/{MODELS[model_key]['repo_base']}{suffix}"
 
 
 def _sha256(path: Path) -> str:
@@ -79,8 +91,8 @@ def _git_revision() -> str:
     ).stdout.strip()
 
 
-def _card(precision: str, revision: str) -> str:
-    parent = _repo_id("fp32")
+def _card(model_key: str, precision: str, revision: str) -> str:
+    parent = _repo_id(model_key, "fp32")
     front = [
         "---",
         "license: agpl-3.0",
@@ -94,7 +106,7 @@ def _card(precision: str, revision: str) -> str:
         front += [f"base_model: {parent}", "base_model_relation: quantized"]
     front.append("---")
     rows = "\n".join(
-        f"| `{ARCH}_{precision}_{inp}_{out}_{side}.onnx` | "
+        f"| `{MODELS[model_key]['arch']}_{precision}_{inp}_{out}_{side}.onnx` | "
         f"{INPUT_CONTRACT[inp]['dtype']} {INPUT_CONTRACT[inp]['shape'].replace('S', str(side))} "
         f"({INPUT_CONTRACT[inp]['layout']}) | {OUTPUT_CONTRACT[out]['dtype']} "
         f"{OUTPUT_CONTRACT[out]['shape']}"
@@ -112,7 +124,7 @@ def _card(precision: str, revision: str) -> str:
         "\n".join(front)
         + f"""
 
-# MegaDetector V6 — YOLOv10-C (ONNX, {precision.upper()})
+# MegaDetector V6 — YOLOv10-{model_key[-1].upper()} (ONNX, {precision.upper()})
 
 {quant_note}
 
@@ -134,12 +146,12 @@ See `manifest.json` for per-file size/SHA-256 and validation results.
     )
 
 
-def _manifest(precision: str, revision: str, staged: Path) -> dict:
+def _manifest(model_key: str, precision: str, revision: str, staged: Path) -> dict:
     files = []
     for inp in INPUTS:
         for out in OUTPUTS:
             for side in SIDES:
-                name = f"{ARCH}_{precision}_{inp}_{out}_{side}.onnx"
+                name = f"{MODELS[model_key]['arch']}_{precision}_{inp}_{out}_{side}.onnx"
                 path = staged / name
                 files.append(
                     {
@@ -151,12 +163,12 @@ def _manifest(precision: str, revision: str, staged: Path) -> dict:
                     }
                 )
     return {
-        "artifact": _repo_id(precision).split("/", 1)[1],
+        "artifact": _repo_id(model_key, precision).split("/", 1)[1],
         "precision": precision,
         "opset": 18,
         "checkpoint": {
-            "file": "MDV6-yolov10-c.pt",
-            "sha256": CHECKPOINT_SHA256,
+            "file": MODELS[model_key]["checkpoint"],
+            "sha256": MODELS[model_key]["checkpoint_sha256"],
             "license": "AGPL-3.0",
             "upstream": "https://github.com/microsoft/megadetector",
         },
@@ -173,39 +185,39 @@ def _manifest(precision: str, revision: str, staged: Path) -> dict:
     }
 
 
-def stage_repo(matrix_dir: Path, precision: str, staging_root: Path, revision: str) -> Path:
+def stage_repo(
+    model_key: str, matrix_dir: Path, precision: str, staging_root: Path, revision: str
+) -> Path:
     """Copy one precision's 12 files plus card/manifest/licenses into staging."""
-    staged = staging_root / _repo_id(precision).split("/", 1)[1]
+    staged = staging_root / _repo_id(model_key, precision).split("/", 1)[1]
     if staged.exists():
         shutil.rmtree(staged)
     staged.mkdir(parents=True)
     for inp in INPUTS:
         for out in OUTPUTS:
             for side in SIDES:
-                name = f"{ARCH}_{precision}_{inp}_{out}_{side}.onnx"
+                name = f"{MODELS[model_key]['arch']}_{precision}_{inp}_{out}_{side}.onnx"
                 shutil.copyfile(matrix_dir / name, staged / name)
-    shutil.copyfile(
-        Path(__file__).parents[1] / "yolov10" / "src" / "mdv6_yolov10" / "LICENSE",
-        staged / "LICENSE",
-    )
-    shutil.copyfile(
-        Path(__file__).parents[1] / "yolov10" / "src" / "mdv6_yolov10" / "NOTICE",
-        staged / "NOTICE",
-    )
-    (staged / "README.md").write_text(_card(precision, revision), encoding="utf-8")
+    package_dir = Path(__file__).parents[1] / "yolov10" / "src" / "mdv6_yolov10"
+    shutil.copyfile(package_dir / "LICENSE", staged / "LICENSE")
+    shutil.copyfile(package_dir / "NOTICE", staged / "NOTICE")
+    (staged / "README.md").write_text(_card(model_key, precision, revision), encoding="utf-8")
     (staged / "manifest.json").write_text(
-        json.dumps(_manifest(precision, revision, staged), indent=1) + "\n", encoding="utf-8"
+        json.dumps(_manifest(model_key, precision, revision, staged), indent=1) + "\n",
+        encoding="utf-8",
     )
     return staged
 
 
-def publish(matrix_dir: Path, staging_root: Path, precisions: tuple[str, ...]) -> None:
+def publish(
+    model_key: str, matrix_dir: Path, staging_root: Path, precisions: tuple[str, ...]
+) -> None:
     """Create (private, except the fp32 parent) and upload each precision repo."""
     api = HfApi()
     revision = _git_revision()
     for precision in precisions:
-        repo_id = _repo_id(precision)
-        staged = stage_repo(matrix_dir, precision, staging_root, revision)
+        repo_id = _repo_id(model_key, precision)
+        staged = stage_repo(model_key, matrix_dir, precision, staging_root, revision)
         try:
             api.create_repo(repo_id, repo_type="model", private=precision != "fp32", exist_ok=True)
         except Exception as exc:  # repo already exists: keep its visibility setting
@@ -213,7 +225,7 @@ def publish(matrix_dir: Path, staging_root: Path, precisions: tuple[str, ...]) -
         api.upload_folder(
             repo_id=repo_id,
             folder_path=str(staged),
-            commit_message=f"Publish {ARCH} {precision} matrix",
+            commit_message=f"Publish {MODELS[model_key]['arch']} {precision} matrix",
         )
         print(f"{repo_id}: uploaded {len(list(staged.glob('*.onnx')))} ONNX files")
         if precision == "fp32":
@@ -240,15 +252,16 @@ def publish(matrix_dir: Path, staging_root: Path, precisions: tuple[str, ...]) -
 def main() -> int:
     """Stage all requested precision repos and publish unless --dry-run."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", default="yolov10-c", choices=list(MODELS))
     parser.add_argument("--matrix-dir", type=Path, default=Path("/tmp/hf-matrix"))
     parser.add_argument("--staging-root", type=Path, default=Path("/tmp/hf-staging"))
     parser.add_argument("--precisions", nargs="+", default=list(PRECISIONS))
     parser.add_argument("--dry-run", action="store_true", help="stage only, do not upload")
     args = parser.parse_args()
     for precision in args.precisions:
-        stage_repo(args.matrix_dir, precision, args.staging_root, _git_revision())
+        stage_repo(args.model, args.matrix_dir, precision, args.staging_root, _git_revision())
     if not args.dry_run:
-        publish(args.matrix_dir, args.staging_root, tuple(args.precisions))
+        publish(args.model, args.matrix_dir, args.staging_root, tuple(args.precisions))
     return 0
 
 
