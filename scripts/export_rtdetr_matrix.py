@@ -47,24 +47,33 @@ def _name(model_key: str, precision: str, input_mode: str, output: str, side: in
     return f"{ARCH[model_key]}_{precision}_{input_mode}_{output}_{side}.onnx"
 
 
-def _v9_matches_source(v9: Path, det: Path) -> bool:
-    """True only if the v9 sidecar records this exact det digest."""
-    sidecar = v9.with_name(v9.name + ".json")
-    if not v9.exists() or not sidecar.exists():
+def _source_matches(out: Path, source: Path) -> bool:
+    """True only if ``out`` was generated from exactly this ``source`` digest.
+
+    Format-stage artifacts carry a sidecar recording the input digest;
+    the fp32-nchw ``native`` variant is a byte copy of the raw base, so
+    its digest must equal the base digest.
+    """
+    if not out.exists():
         return False
-    try:
-        recorded = json.loads(sidecar.read_text())["input"]["sha256"]
-    except (KeyError, ValueError, OSError):
-        return False
-    return isinstance(recorded, str) and recorded == sha256_file(det)
+    sidecar = out.with_name(out.name + ".json")
+    if sidecar.exists():
+        try:
+            recorded = json.loads(sidecar.read_text())["input"]["sha256"]
+        except (KeyError, ValueError, OSError):
+            return False
+        return isinstance(recorded, str) and recorded == sha256_file(source)
+    return sha256_file(out) == sha256_file(source)
 
 
-def _make_raw_base(model_key: str, precision: str, side: int, work: Path) -> Path:
+def _make_raw_base(
+    model_key: str, precision: str, side: int, work: Path, *, force: bool = False
+) -> Path:
     """Return the raw (pred_logits/pred_boxes) base for one precision/side."""
     if precision == "int8":
-        base = _make_raw_base(model_key, "fp32", side, work)
+        base = _make_raw_base(model_key, "fp32", side, work, force=force)
         out = work / f"{model_key}_int8_raw_{side}.onnx"
-        if not out.exists():
+        if force or not out.exists():
             quantize(
                 model_key=model_key,
                 scheme=get_scheme("h_c"),
@@ -75,7 +84,7 @@ def _make_raw_base(model_key: str, precision: str, side: int, work: Path) -> Pat
             )
         return out
     out = work / f"{model_key}_{precision}_base_{side}.onnx"
-    if not out.exists():
+    if force or not out.exists():
         spec = get_spec(model_key)
         checkpoint = paths.checkpoints_dir() / spec.filename
         if not checkpoint.exists():
@@ -94,18 +103,15 @@ def _variant(
     input_mode: str,
     *,
     force: bool,
-    source_for_reuse: Path | None,
 ) -> None:
-    """Produce one matrix file from its raw base, reusing verified artifacts."""
-    if out.exists() and not force:
-        if (
-            output == "v9"
-            and source_for_reuse is not None
-            and not _v9_matches_source(out, source_for_reuse)
-        ):
-            pass  # stale v9: regenerate below
-        else:
-            return
+    """Produce one matrix file from its raw base, reusing verified artifacts.
+
+    Reuse requires the artifact to be provably derived from the current
+    raw base (sidecar digest, or byte equality for copied natives); a
+    changed or stale source regenerates every derived output.
+    """
+    if not force and _source_matches(out, raw):
+        return
     transform = InputTransform(uint8=True, nhwc=True) if input_mode == "uint8-nhwc" else None
     if output == "native" and input_mode == "fp32-nchw":
         shutil.copyfile(raw, out)
@@ -136,7 +142,7 @@ def main() -> int:
     for model_key in args.models:
         for side in SIDES:
             for precision in PRECISIONS:
-                raw = _make_raw_base(model_key, precision, side, work)
+                raw = _make_raw_base(model_key, precision, side, work, force=args.force)
                 for input_mode in ("fp32-nchw", "uint8-nhwc"):
                     _variant(
                         raw,
@@ -144,7 +150,6 @@ def main() -> int:
                         "native",
                         input_mode,
                         force=args.force,
-                        source_for_reuse=None,
                     )
                     _variant(
                         raw,
@@ -152,7 +157,6 @@ def main() -> int:
                         "det",
                         input_mode,
                         force=args.force,
-                        source_for_reuse=None,
                     )
                 for input_mode in ("fp32-nchw", "uint8-nhwc"):
                     _variant(
@@ -161,7 +165,6 @@ def main() -> int:
                         "v9",
                         input_mode,
                         force=args.force,
-                        source_for_reuse=raw,
                     )
         print(f"{model_key}: done")
     for path in sorted(args.out.glob("*.onnx")):

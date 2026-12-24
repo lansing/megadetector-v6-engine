@@ -63,3 +63,47 @@ def test_numeric_parity_on_a_fixed_random_input(tmp_path: Path) -> None:
 
     assert np.max(np.abs(logits_t - logits_o)) < 1e-4
     assert np.max(np.abs(boxes_t - boxes_o)) < 1e-4
+
+
+class _TinyDetector(torch.nn.Module):
+    """Minimal deployed-model stand-in emitting the raw two-output contract."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.conv = torch.nn.Conv2d(3, 3, 1)
+
+    def forward(self, images: torch.Tensor) -> dict[str, torch.Tensor]:
+        feat = self.conv(images).mean(dim=(2, 3))
+        return {
+            "pred_logits": feat.repeat(1, 100, 1),
+            "pred_boxes": feat.repeat(1, 75, 1),
+        }
+
+
+def test_failed_fp16_conversion_leaves_no_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed conversion must not leave a FP32 file at the FP16 path."""
+    import mdv6.export.torch2onnx as torch2onnx
+    from mdv6.errors import VerificationError
+
+    out = tmp_path / "tiny_fp16.onnx"
+
+    def boom(_path: Path) -> None:
+        raise VerificationError("injected conversion failure")
+
+    monkeypatch.setattr(torch2onnx, "_convert_fp16", boom)
+    with pytest.raises(VerificationError, match="injected"):
+        export_onnx(_TinyDetector(), out, precision="fp16", input_size=320)
+    assert not out.exists()
+    assert not list(tmp_path.glob(".*.tmp"))
+
+    monkeypatch.undo()
+    export_onnx(_TinyDetector(), out, precision="fp16", input_size=320)
+    model = onnx.load(str(out))
+    # keep_io_types conversion casts the fp32 I/O to fp16 compute.
+    assert any(
+        node.op_type == "Cast"
+        and any(attr.name == "to" and attr.i == onnx.TensorProto.FLOAT16 for attr in node.attribute)
+        for node in model.graph.node
+    )

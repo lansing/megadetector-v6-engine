@@ -83,24 +83,31 @@ def export_onnx(
     channels = 3
     dummy = torch.zeros(1, channels, input_size, input_size, dtype=torch.float32)
 
+    # Export and (for fp16) convert into a temp sibling, replacing the
+    # destination only after the finished graph passes the checker. A
+    # failed conversion must never leave a half-converted (FP32) file at
+    # the FP16 path, where existence-based reuse would accept it.
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    torch.onnx.export(
-        wrapper,
-        (dummy,),
-        f=str(output_path),
-        opset_version=opset,
-        dynamo=False,
-        input_names=[INPUT_NAME],
-        output_names=OUTPUT_NAMES,
-    )
-    wrapper.eval()
-
-    if not output_path.exists():
-        raise VerificationError(f"ONNX export did not produce {output_path}")
-    onnx.checker.check_model(onnx.load(str(output_path)))
-
-    if precision == "fp16":
-        _convert_fp16(output_path)
+    tmp_path = output_path.with_name(f".{output_path.name}.tmp")
+    try:
+        torch.onnx.export(
+            wrapper,
+            (dummy,),
+            f=str(tmp_path),
+            opset_version=opset,
+            dynamo=False,
+            input_names=[INPUT_NAME],
+            output_names=OUTPUT_NAMES,
+        )
+        wrapper.eval()
+        if not tmp_path.exists():
+            raise VerificationError(f"ONNX export did not produce {tmp_path}")
+        onnx.checker.check_model(onnx.load(str(tmp_path)))
+        if precision == "fp16":
+            _convert_fp16(tmp_path)
+        tmp_path.replace(output_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
     return output_path
 
 
