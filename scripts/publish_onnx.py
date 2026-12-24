@@ -76,7 +76,9 @@ MODELS: dict[str, dict[str, Any]] = {
         "quant_notes": {
             "fp32": "FP32 exports of the Apache RT-DETR checkpoint.",
             "fp16": "FP16 conversion of the FP32 exports; graph I/O types preserved.",
-            "int8": "INT8 QDQ (H_c scheme), bundled scales at 640, recomputed "
+            "int8": "INT8 QDQ (Conv everywhere; Add and MaxPool in the backbone only, "
+            "detection heads stay float32; per-tensor symmetric int8 with "
+            "region-input placement), bundled scales at 640, recomputed "
             "from the calibration set at 320/448.",
         },
     },
@@ -94,7 +96,9 @@ MODELS: dict[str, dict[str, Any]] = {
         "quant_notes": {
             "fp32": "FP32 exports of the Apache RT-DETR checkpoint.",
             "fp16": "FP16 conversion of the FP32 exports; graph I/O types preserved.",
-            "int8": "INT8 QDQ (H_c scheme), bundled scales at 640, recomputed "
+            "int8": "INT8 QDQ (Conv everywhere; Add and MaxPool in the backbone only, "
+            "detection heads stay float32; per-tensor symmetric int8 with "
+            "region-input placement), bundled scales at 640, recomputed "
             "from the calibration set at 320/448.",
         },
     },
