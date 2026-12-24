@@ -72,11 +72,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="square input side; required for yolov10-c, ignored for rtdetr",
     )
+    export.add_argument(
+        "--input",
+        default="uint8-nhwc",
+        choices=["uint8-nhwc", "fp32-nchw"],
+        help="input tensor preset (yolov10-c only; rtdetr ignores it)",
+    )
     export.add_argument("-o", "--out", type=Path, default=None, help="output ONNX path (raw)")
     export.set_defaults(handler=_cmd_export)
 
     quantize = sub.add_parser("quantize", help="insert H_c QDQ quantization into an ONNX graph")
     _add_model(quantize)
+    quantize.add_argument("--precision", default=None, choices=["fp16", "int8"],
+                          help="yolov10-c: precision to convert to (required)")
+    quantize.add_argument("--onnx", type=Path, default=None,
+                          help="source ONNX (yolov10-c; rtdetr uses the fp32 artifact)")
     quantize.add_argument("--scheme", default="h_c", choices=SCHEME_CHOICES)
     quantize.add_argument(
         "--scales",
@@ -313,7 +323,8 @@ def _cmd_export_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
             f"checkpoint not cached: {checkpoint}; run 'mdv6 fetch --model {spec.key}' first"
         )
     output = args.out or (
-        paths.ensure_dir(paths.artifacts_root()) / _yolov10_artifact_name(spec.key, args.side)
+        paths.ensure_dir(paths.artifacts_root())
+        / _yolov10_artifact_name(spec.key, args.side, input_mode=args.input)
     )
     try:
         from mdv6_yolov10.exporter import require_ultralytics
@@ -325,6 +336,7 @@ def _cmd_export_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
             side=args.side,
             expected_sha256=spec.sha256,
             expected_size=spec.size_bytes,
+            input_mode=args.input,
         )
     except ModuleNotFoundError as exc:
         raise UsageError(
@@ -339,7 +351,7 @@ def _cmd_export_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
     from mdv6_yolov10.validate import validate_yolov10_graph
 
     proto = onnx.load(str(output), load_external_data=False)
-    summary = validate_yolov10_graph(proto, side=args.side)
+    summary = validate_yolov10_graph(proto, side=args.side, input_mode=args.input)
     print(f"wrote {output}")
     print(f"sha256: {sha256_file(output)}")
     print(
@@ -352,9 +364,9 @@ def _cmd_export_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
     return int(ExitCode.OK)
 
 
-def _yolov10_artifact_name(model_key: str, side: int) -> str:
-    """Default FP32 artifact filename, without importing the AGPL package."""
-    return f"{model_key}_fp32_{side}_denorm_nhwc_uint8input.onnx"
+def _yolov10_artifact_name(model_key: str, side: int, *, input_mode: str = "uint8-nhwc") -> str:
+    """Default FP32 artifact filename (plan §6.1), without the AGPL package."""
+    return f"mdv6-{model_key}_fp32_{input_mode}_det_{side}.onnx"
 
 
 def _cmd_quantize(args: argparse.Namespace) -> int:
@@ -366,6 +378,8 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
 
     spec = get_spec(args.model)
     require_implemented(spec)
+    if spec.family == "yolov10":
+        return _cmd_quantize_yolov10(args, spec)
     if spec.family != "rtdetr":
         raise stage_stub(f"quantize for the {spec.family} family", stage=5)
     scheme = get_scheme(args.scheme)
@@ -653,3 +667,45 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("mdv6: interrupted", file=sys.stderr)
         return 130
     return code
+
+
+def _cmd_quantize_yolov10(args: argparse.Namespace, spec: ModelSpec) -> int:
+    """FP16/INT8 conversion of a yolov10-c FP32 export."""
+    from mdv6.fetch import sha256_file
+    from mdv6.quant.yolov10 import convert_to_fp16, quantize_int8, quantized_name
+
+    if args.precision is None:
+        raise UsageError("yolov10-c quantize requires --precision fp16|int8")
+    if args.onnx is None:
+        raise UsageError("yolov10-c quantize requires --onnx PATH (the fp32 export)")
+    source = args.onnx
+    if not source.is_file():
+        raise UsageError(f"source ONNX not found: {source}")
+    output = args.out or quantized_name(source, args.precision)
+    if output.resolve() == source.resolve():
+        raise UsageError("output path must differ from the source graph")
+    if args.precision == "fp16":
+        convert_to_fp16(source, output)
+        print(f"wrote {output} (fp16, graph I/O preserved)")
+    else:
+        side, input_mode = _yolov10_variant_from_name(source.name)
+        quantize_int8(
+            source, output, side=side, input_mode=input_mode, calib_dir=args.calib_dir
+        )
+        print(f"wrote {output} (int8 QDQ, Conv only, {input_mode} {side})")
+    print(f"sha256: {sha256_file(output)}")
+    return int(ExitCode.OK)
+
+
+def _yolov10_variant_from_name(name: str) -> tuple[int, str]:
+    """Parse ``(side, input_mode)`` from a §6.1 filename."""
+    stem = name.removesuffix(".onnx")
+    parts = stem.split("_")
+    if len(parts) != 5 or parts[0] not in {"mdv6-yolov10-c", "mdv6-yolov10-e"}:
+        raise UsageError(
+            f"cannot parse side/input from {name!r}; expected "
+            "mdv6-yolov10-<c|e>_<precision>_<input>_<output>_<side>.onnx"
+        )
+    if parts[2] not in ("uint8-nhwc", "fp32-nchw") or int(parts[4]) not in (320, 448, 640):
+        raise UsageError(f"unsupported variant in {name!r}")
+    return int(parts[4]), parts[2]

@@ -55,13 +55,21 @@ _CANONICAL_PROPS = (
 )
 
 
-def yolov10_artifact_name(model_key: str, side: int) -> str:
-    """Default FP32 artifact filename for one side, e.g. for ``yolov10-c`` at 320.
+INPUT_MODES = ("uint8-nhwc", "fp32-nchw")
 
-    The name carries model, precision, side and the in-graph input preset so a
-    loop over sides cannot overwrite a previous export.
+
+def yolov10_artifact_name(
+    model_key: str, side: int, *, input_mode: str = "uint8-nhwc", output: str = "det"
+) -> str:
+    """Default FP32 artifact filename, following the plan's §6.1 template.
+
+    ``mdv6-yolov10-c_fp32_uint8-nhwc_det_320.onnx``. The name carries arch,
+    precision, input mode, output contract and side so a loop over any of
+    them cannot overwrite a previous export.
     """
-    return f"{model_key}_fp32_{side}_denorm_nhwc_uint8input.onnx"
+    if input_mode not in INPUT_MODES:
+        raise UsageError(f"unsupported input mode {input_mode!r}; expected one of {INPUT_MODES}")
+    return f"mdv6-{model_key}_fp32_{input_mode}_{output}_{side}.onnx"
 
 
 def export_yolov10_c(
@@ -74,6 +82,7 @@ def export_yolov10_c(
     opset: int = DEFAULT_OPSET,
     simplify: bool = True,
     max_det: int = DEFAULT_MAX_DET,
+    input_mode: str = "uint8-nhwc",
 ) -> Path:
     """Export ``checkpoint`` to a self-contained FP32 ONNX file.
 
@@ -94,6 +103,10 @@ def export_yolov10_c(
         simplify: Run the explicit onnxslim pass. ``False`` skips it (not
             used by the CLI preset).
         max_det: Native top-300 detection head cap.
+        input_mode: ``uint8-nhwc`` (default) merges the uint8/NHWC/``/255``
+            preprocessor in front of the base graph; ``fp32-nchw`` ships the
+            Ultralytics base graph unmodified (float32 ``[1, 3, S, S]`` in
+            ``[0, 1]``, no preprocessor merge).
 
     Returns:
         ``output``.
@@ -105,6 +118,10 @@ def export_yolov10_c(
             exporter produced no usable base graph, simplification failed,
             or the staged graph failed validation.
     """
+    if input_mode not in INPUT_MODES:
+        raise UsageError(
+            f"unsupported input mode {input_mode!r}; expected one of {INPUT_MODES}"
+        )
     if side not in SUPPORTED_SIDES:
         raise UsageError(
             f"unsupported side {side}; expected one of {SUPPORTED_SIDES} "
@@ -156,21 +173,25 @@ def export_yolov10_c(
         if simplify:
             base = _simplify(base)
 
-        wrapper = InputPreprocessingWrapper(
-            allow_uint8=True, allow_nhwc=True, allow_denormalized=True
-        )
-        dummy = wrapper.make_dummy_input((1, 3, side, side))
-        wrapper_path = job_dir / "preprocessor.onnx"
-        torch.onnx.export(
-            wrapper,
-            args=(dummy,),
-            opset_version=opset,
-            f=str(wrapper_path),
-            dynamo=False,
-        )
-
-        # Merge from the (possibly simplified) in-memory base graph.
-        merged = merge_onnx_models(wrapper_path, base, prefix1="Preprocessor", prefix2="YOLO")
+        if input_mode == "fp32-nchw":
+            # Ship the base graph unmodified: float32 NCHW input in [0, 1],
+            # no preprocessor merge, no second normalisation.
+            merged = base
+        else:
+            wrapper = InputPreprocessingWrapper(
+                allow_uint8=True, allow_nhwc=True, allow_denormalized=True
+            )
+            dummy = wrapper.make_dummy_input((1, 3, side, side))
+            wrapper_path = job_dir / "preprocessor.onnx"
+            torch.onnx.export(
+                wrapper,
+                args=(dummy,),
+                opset_version=opset,
+                f=str(wrapper_path),
+                dynamo=False,
+            )
+            # Merge from the (possibly simplified) in-memory base graph.
+            merged = merge_onnx_models(wrapper_path, base, prefix1="Preprocessor", prefix2="YOLO")
         _canonicalise(merged, checkpoint.name, digest, side, max_det, simplify)
 
         staged = job_dir / output.name
@@ -178,7 +199,7 @@ def export_yolov10_c(
         # Validate the staged file, not the in-memory proto: this is what
         # gets promoted, and external loading must stay off.
         proto = onnx.load(str(staged), load_external_data=False)
-        validate_yolov10_graph(proto, side=side)
+        validate_yolov10_graph(proto, side=side, input_mode=input_mode)
         sidecar_staged = job_dir / (output.stem + ".contract.json")
         from mdv6.export.contract import capture, to_json
 

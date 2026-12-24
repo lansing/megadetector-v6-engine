@@ -25,6 +25,7 @@ def export_yolov10_c(
     opset: int = 18,
     simplify: bool = True,
     max_det: int = 300,
+    input_mode: str = "uint8-nhwc",
 ) -> Path:
     """Export ``MDV6-yolov10-c`` at ``side`` to a FP32 ONNX file.
 
@@ -49,5 +50,6 @@ def export_yolov10_c(
         opset=opset,
         simplify=simplify,
         max_det=max_det,
+        input_mode=input_mode,
     )
     return result

@@ -19,6 +19,7 @@ from mdv6.errors import NotImplementedYet, UsageError
 from mdv6.format.converters import (
     FORMATS,
     OUTPUT_SHAPES,
+    _rename_output,
     append_v9_converter,
     looks_formatted,
     merge_det,
@@ -64,6 +65,53 @@ class RTDETRAdapter:
 
 
 @dataclass
+class YOLOv10Adapter:
+    """YOLOv10-C: the export already emits the native ``det`` graph.
+
+    Raw contract is a single ``[1, 300, 6]`` float output from either a
+    uint8 ``[1, S, S, 3]`` or float32 ``[1, 3, S, S]`` input. Only ``v9``
+    needs work: append the det -> ``[1, 7, 300]`` converter. ``det`` is
+    a no-op and is rejected rather than silently re-emitted.
+    """
+
+    family: str = "yolov10"
+    supported_formats: tuple[str, ...] = ("v9",)
+    sides: tuple[int, ...] = (320, 448, 640)
+
+    def identify(self, model: onnx.ModelProto) -> bool:
+        """Match one det output from a supported uint8/float input."""
+        outputs = [(value.name, _dims(value)) for value in model.graph.output]
+        if len(outputs) != 1 or outputs[0][1] != [1, 300, 6]:
+            return False
+        if model.graph.output[0].type.tensor_type.elem_type not in (
+            onnx.TensorProto.FLOAT,
+            onnx.TensorProto.FLOAT16,
+        ):
+            return False
+        inputs = [(value.name, _dims(value)) for value in model.graph.input]
+        if len(inputs) != 1:
+            return False
+        dims = inputs[0][1]
+        elem = model.graph.input[0].type.tensor_type.elem_type
+        if elem == onnx.TensorProto.UINT8:
+            return dims[0] == 1 and dims[3] == 3 and dims[1] == dims[2] and dims[1] in self.sides
+        if elem == onnx.TensorProto.FLOAT:
+            return dims[0] == 1 and dims[1] == 3 and dims[2] == dims[3] and dims[2] in self.sides
+        return False
+
+    def convert(self, model: onnx.ModelProto, format_name: str, dtype: str) -> onnx.ModelProto:
+        """Append the v9 converter to a det graph."""
+        if format_name == "det":
+            raise UsageError("yolov10 graphs are already det; only 'v9' needs conversion")
+        if format_name not in self.supported_formats:
+            raise UsageError(
+                f"yolov10 supports formats {self.supported_formats}, not {format_name!r}"
+            )
+        _rename_output(model, "det")
+        return append_v9_converter(model, dtype)
+
+
+@dataclass
 class YoloPlaceholderAdapter:
     """Recognised family whose raw contract and formats are not implemented yet."""
 
@@ -84,7 +132,7 @@ class YoloPlaceholderAdapter:
         raise NotImplementedYet(self.reason)
 
 
-ADAPTERS: dict[str, RTDETRAdapter | YoloPlaceholderAdapter] = {
+ADAPTERS: dict[str, RTDETRAdapter | YOLOv10Adapter | YoloPlaceholderAdapter] = {
     "rtdetr": RTDETRAdapter(),
     "yolov9": YoloPlaceholderAdapter(
         family="yolov9",
@@ -93,13 +141,7 @@ ADAPTERS: dict[str, RTDETRAdapter | YoloPlaceholderAdapter] = {
             "has not been characterised against the shipped artifact"
         ),
     ),
-    "yolov10": YoloPlaceholderAdapter(
-        family="yolov10",
-        reason=(
-            "YOLOv10 graph formatting is not implemented in v1: its native [B,N,6] and "
-            "YOLOv9-compatible contracts have not been characterised here"
-        ),
-    ),
+    "yolov10": YOLOv10Adapter(),
 }
 
 
@@ -129,7 +171,7 @@ def identify_family(model: onnx.ModelProto, explicit: str = "auto") -> str:
 
     detected = next((name for name, adapter in ADAPTERS.items() if adapter.identify(model)), None)
     if explicit != "auto":
-        if explicit in ("yolov9", "yolov10"):
+        if explicit == "yolov9":
             if detected == "rtdetr":
                 raise UsageError(
                     f"explicit family {explicit!r} does not match the graph signature "
