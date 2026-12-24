@@ -175,15 +175,18 @@ def quantize(
     base_sha = sha256_file(base_path)
 
     mode = "custom" if calib_dir is not None else scales
-    bundled: dict[str, Any] | None = None
-    try:
+    # The 640 bundled artifact is the reproducibility reference: any
+    # integrity error (bad base SHA, wrong model/scheme, malformed JSON)
+    # is fatal, never a silent fallback to recalibration. Only other
+    # sides, which have no bundled reference, may recompute freely.
+    if input_size == 640 or mode == "bundled":
         bundled = _load_bundled(model_key, scheme, base_path)
-    except (UsageError, ValueError):
-        # Absent, or present but derived from a different base graph
-        # (e.g. bundled scales are 640-only; other sides recompute).
-        if mode == "bundled":
-            raise
-        say("bundled scales absent or for a different base; recomputing")
+    else:
+        try:
+            bundled = _load_bundled(model_key, scheme, base_path)
+        except (UsageError, ValueError):
+            bundled = None
+            say("no bundled scales for this base; recomputing")
 
     if mode == "bundled":
         assert bundled is not None
@@ -253,8 +256,11 @@ def quantize(
     q = sum(1 for node in quantized.graph.node if node.op_type == "QuantizeLinear")
     dq = sum(1 for node in quantized.graph.node if node.op_type == "DequantizeLinear")
 
+    # Deviation is only meaningful when a bundled reference was actually
+    # compared; otherwise it stays unknown rather than claiming 0.0.
     deviations: list[tuple[str, float]] = []
-    if mode == "custom" and bundled is not None:
+    compared = bundled is not None and mode != "bundled"
+    if compared:
         deviations = relative_deviation(bundled["activation"], artifact["activation"])
 
     sidecar = output.with_name(output.name + ".json")
@@ -271,11 +277,12 @@ def quantize(
         "scales": {
             "kind": mode,
             "artifact": artifact_path(model_key, scheme.name).name,
+            "input_size": input_size,
             "activation_edges": len(activation),
             "weights": len(weight),
-            "bundled_identical": mode != "custom",
+            "bundled_identical": True if mode == "bundled" or compared else None,
             "max_relative_deviation": (
-                max((value for _, value in deviations), default=0.0) if mode == "custom" else 0.0
+                max((value for _, value in deviations), default=0.0) if compared else None
             ),
         },
         "calibration": calibration,
