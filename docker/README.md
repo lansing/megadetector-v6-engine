@@ -7,14 +7,22 @@ Two images, deliberately separate so the CPU path never pulls a 10 GB GPU base i
 | `mdv6-export` | `Dockerfile.export` | fetch, export, quantize, verify — CPU only |
 | `mdv6-trt` | `Dockerfile.trt` | `mdv6 engine` / `mdv6 build` — pinned TensorRT + CUDA |
 
+`mdv6-export` is published to GHCR on every push to `main` (tagged with the
+package version from `pyproject.toml`, the commit SHA, and `latest`):
+
 ```bash
+docker run --rm ghcr.io/lansing/mdv6-export:0.2.0 --help
+# or build it yourself:
 docker build -f docker/Dockerfile.export -t mdv6-export .
 
 docker run --rm \
   -v mdv6-cache:/root/.cache/mdv6 \
   -v "$PWD/artifacts:/artifacts" \
-  mdv6-export fetch --model rtdetr-c
+  ghcr.io/lansing/mdv6-export:0.2.0 fetch --model rtdetr-c
 ```
+
+`mdv6-trt` is **not** published: the right TensorRT base depends on the end
+user's CUDA/driver stack, so build it locally from `Dockerfile.trt`.
 
 Engine builds additionally need:
 

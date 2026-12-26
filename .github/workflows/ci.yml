@@ -118,3 +118,45 @@ jobs:
 
       - name: Acceptance tests (excluded from the default run)
         run: uv run pytest -m acceptance -q
+
+  container:
+    name: container (GHCR, main only)
+    # Publish only when main moves — never from a PR. The CPU job must be
+    # green first, so a broken main does not publish a broken image.
+    needs: cpu
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image version from pyproject.toml
+        run: |
+          echo "IMAGE_VERSION=$(python3 -c \"import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])\")" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Only the CPU export image is published. Dockerfile.trt is built
+      # locally by users who want it: the right TensorRT base depends on
+      # the end user's CUDA/driver stack, so no single published tag fits.
+      - name: Build and push mdv6-export
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.export
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/mdv6-export:${{ env.IMAGE_VERSION }}
+            ghcr.io/${{ github.repository_owner }}/mdv6-export:sha-${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/mdv6-export:latest
+          cache-from: type=gha,scope=mdv6-export
+          cache-to: type=gha,scope=mdv6-export,mode=max
