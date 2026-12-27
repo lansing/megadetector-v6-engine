@@ -1,10 +1,29 @@
 # megadetector-v6-engine
 
+![RT-DETR detections on a driveway still](docs/images/driveway-still-rtdetr640.jpg)
+
+*Still image: Mountain Lions on driveway, Carmel Valley CA; likely an adult female with two juvenile offspring; model: MegaDetector V6 yolov10-e*
+
 ONNX and TensorRT exporter for the excellent MegaDetector V6 models in YOLOv10 and
 RT-DETR architectures, in three precisions: original FP32, rounded FP16 and selectively
 quantized int8. Supports both compact (-c) and extended (-e) variants of both models,
 and supports three input resolutions: 320, 448 and 640 pixels. Default is 640, which is what
 most of the examples below will generate.
+
+This project is a rewrite of my earlier [pytorch-wildlife-onnx](https://github.com/lansing/pytorch-wildlife-onnx)
+
+## Published ONNX exports
+
+| Model | FP32 | FP16 | INT8 |
+|---|---|---|---|
+| RT-DETR Compact (`rtdetr-c`) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-apa-rtdetr-c-ONNX) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-apa-rtdetr-c-ONNX-fp16) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-apa-rtdetr-c-ONNX-int8) |
+| RT-DETR Extended (`rtdetr-e`) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-apa-rtdetr-e-ONNX) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-apa-rtdetr-e-ONNX-fp16) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-apa-rtdetr-e-ONNX-int8) |
+| YOLOv10 Compact (`yolov10-c`) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-yolov10-c-ONNX) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-yolov10-c-ONNX-fp16) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-yolov10-c-ONNX-int8) |
+| YOLOv10 Extended (`yolov10-e`) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-yolov10-e-ONNX) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-yolov10-e-ONNX-fp16) | [Hugging Face](https://huggingface.co/lansing/MegaDetector-V6-yolov10-e-ONNX-int8) |
+
+Each repository contains exports at 320, 448, and 640 pixels. RT-DETR repositories include
+`native`, `det`, and `v9` outputs with `fp32-nchw` and `uint8-nhwc` inputs; YOLOv10
+repositories include `det` and `v9` outputs with both input presets.
 
 ## Requirements
 
